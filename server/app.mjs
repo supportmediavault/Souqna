@@ -121,6 +121,3 @@ export function createApp(options = {}) {
 export function rejectUpgrade(_request, socket) {
   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
-```[cite: 4]
-
-ملاحظة سريعة بخصوص `GET /media/:filename` في `server/uploads.mjs`: إذا فتحت واجهة السوق للزائر غير المسجل وكانت صور المنتجات مرفوعة على `/media/...webp`، هل تريد أن أرسل لك تعديل `server/uploads.mjs` أيضاً ليسمح بعرض صور المنتجات المنشورة للزائر العام، أم ننتقل مباشرة إلى **`src/App.tsx`**؟
