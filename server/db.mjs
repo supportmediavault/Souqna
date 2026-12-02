@@ -53,3 +53,4 @@ export function publicInvite(row) {
     ...(row.store_id ? { storeId: row.store_id } : {}), ...(row.courier_id ? { courierId: row.courier_id } : {}),
     ...(row.used_at ? { usedAt: row.used_at } : {}), ...(row.revoked_at ? { revokedAt: row.revoked_at } : {}) };
 }
+```[cite: 7, 11]

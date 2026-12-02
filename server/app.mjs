@@ -97,7 +97,7 @@ export function createApp(options = {}) {
     if (!['GET', 'HEAD'].includes(req.method)) return res.sendStatus(405);
     if (!req.accepts('html')) return res.sendStatus(404);
     const shell = ['_shell.html', 'index.html'].map(file => path.join(clientDir, file)).find(existsSync);
-    if (!shell) return res.status(503).type('text').send('يجري تجهيز الواجهة الخاصة.');
+    if (!shell) return res.status(503).type('text').send('تعذر تحميل الواجهة.');
     const html = readFileSync(shell, 'utf8').replace(/<script\b(?![^>]*\bnonce=)/gi, `<script nonce="${res.locals.nonce}"`);
     res.type('html').send(html);
   }
@@ -120,3 +120,4 @@ export function createApp(options = {}) {
 export function rejectUpgrade(_request, socket) {
   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
+```[cite: 9, 14]

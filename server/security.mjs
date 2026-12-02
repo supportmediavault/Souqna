@@ -124,7 +124,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     if (prior) db.prepare('DELETE FROM sessions WHERE id=? AND kind=?').run(prior, 'bootstrap');
     const bootstrap = issue(req, res, 'bootstrap');
     const script = `(()=>{const p=new URLSearchParams(location.hash.slice(1));const token=p.get('access');const invitation=p.get('invite');history.replaceState(null,'','/access');if(invitation&&/^[A-Za-z0-9_-]{43}$/.test(invitation))sessionStorage.setItem('souqna-invite',invitation);const el=document.getElementById('status');(async()=>{try{if(token){const r=await fetch('/api/access',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':${JSON.stringify(bootstrap.csrf)}},body:JSON.stringify({token})});if(!r.ok)throw new Error();location.replace('/');}else{const r=await fetch('/api/auth/status');if(r.ok)location.replace('/');else el.textContent='استخدم رابط الوصول الخاص الذي وصلك من صاحب المنصة.'}}catch{el.textContent='تعذر فتح الرابط. تحقق من رابط الوصول الخاص وحاول مجدداً.'}})()})();`;
-    res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>وصول خاص — سوقنا</title><style>body{font-family:system-ui;max-width:42rem;margin:15vh auto;padding:2rem;background:#f6f5f0;color:#244f43}p{line-height:1.8}</style></head><body><h1>سوقنا — نسخة التجهيز الخاصة</h1><p id="status">جارٍ التحقق من رابط الوصول…</p><noscript>يلزم تفعيل JavaScript لفتح رابط الوصول الخاص.</noscript><script nonce="${res.locals.nonce}">${script}</script></body></html>`);
+    res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>وصول خاص — سوقنا</title><style>body{font-family:system-ui;max-width:42rem;margin:15vh auto;padding:2rem;background:#f6f5f0;color:#244f43}p{line-height:1.8}</style></head><body><h1>سوقنا</h1><p id="status">جارٍ التحقق من رابط الوصول…</p><noscript>يلزم تفعيل JavaScript لفتح رابط الوصول الخاص.</noscript><script nonce="${res.locals.nonce}">${script}</script></body></html>`);
   }
   function exchange(req, res, token) {
     origin(req);
@@ -138,3 +138,6 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
   }
   return { hashPassword, verifyPassword, limit, origin, current, requireCurrent, csrf, rotate, status, accessPage, exchange, cookieNames };
 }
+```[cite: 6, 14]
+
+قول لي إذا بدك أعطيك **`uploads.mjs`** بعدها، أو أي ملف ثاني من اللي عدّلناهم (`App.tsx`، `domain.mjs`، `db.mjs`، `AuthScreen.tsx`).

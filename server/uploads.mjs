@@ -34,7 +34,7 @@ export function installUploads(app, { store, security, mediaDir }) {
     if (!req.is('multipart/form-data')) fail(415, 'يرجى رفع الصورة بصيغة multipart/form-data.');
     if (activeUploads >= 2) fail(429, 'رفع الصور مشغول حالياً. يرجى المحاولة بعد قليل.');
     if (store.db.prepare('SELECT count(*) AS count FROM uploads WHERE user_id=?').get(current.user.id).count >= 200
-      || store.db.prepare('SELECT count(*) AS count FROM uploads').get().count >= 5000) fail(409, 'وصلت إلى الحد المتاح للصور في نسخة التجهيز.');
+      || store.db.prepare('SELECT count(*) AS count FROM uploads').get().count >= 5000) fail(409, 'وصلت إلى الحد المسموح به لرفع الصور.');
     activeUploads++;
     let released = false;
     const release = () => { if (!released) { activeUploads--; released = true; } };
