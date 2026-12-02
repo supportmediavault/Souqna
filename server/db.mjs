@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 export const iso = () => new Date().toISOString();
 export const initialState = () => ({ products: [], stores: [], couriers: [], orders: [], tickets: [], settings: {
-  name: 'سوقنا', supportEmail: '', notice: 'نسخة التجهيز — لا مدفوعات أو شحنات فعلية', commissionBps: 0,
+  name: 'سوقنا', supportEmail: '', notice: '', commissionBps: 0,
 } });
 export function publicUser(row) {
   if (!row) return null;

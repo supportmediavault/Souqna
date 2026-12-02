@@ -5,7 +5,7 @@ import { digest, randomToken } from './security.mjs';
 
 const round = amount => Math.round(amount * 1000) / 1000;
 const owner = user => { if (user.role !== 'owner') fail(403, 'هذه العملية متاحة لمالك المنصة فقط.'); };
-const capacity = (items, max) => { if (items.length >= max) fail(409, 'وصلت إلى الحد المتاح في نسخة التجهيز. تواصل مع المالك.'); };
+const capacity = (items, max) => { if (items.length >= max) fail(409, 'وصلت إلى الحد المسموح به حالياً. تواصل مع المالك.'); };
 const publicOrder = ({ _inventoryDeducted, ...order }) => order;
 export const canSeeProduct = (state, user, product) => user.role === 'owner'
   || (user.role === 'merchant' && user.storeId === product.storeId)
