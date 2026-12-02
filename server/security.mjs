@@ -138,4 +138,3 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
   }
   return { hashPassword, verifyPassword, limit, origin, current, requireCurrent, csrf, rotate, status, accessPage, exchange, cookieNames };
 }
-```[cite: 2]
