@@ -1,0 +1,67 @@
+{
+  "date": "2026-12-01",
+  "release": "portable-development-v2",
+  "runtime": "Linux / native Node.js 24.23.0",
+  "typescriptCheck": "passed",
+  "productionBuild": "passed",
+  "developmentWorkflowTests": {
+    "passed": 4,
+    "failed": 0
+  },
+  "browserIntegration": {
+    "errors": [],
+    "checks": [
+      "coordinated startup",
+      "private gate and owner setup page",
+      "private development files denied",
+      "React hot reload preserves input",
+      "owner creation through proxy and reload persistence",
+      "mobile no horizontal overflow",
+      "both children stopped"
+    ],
+    "failedResponses": [],
+    "shutdownExit": 0
+  },
+  "runtimeSourceMatch": {
+    "checked": 41,
+    "mismatches": []
+  },
+  "previousHandoffVerification": {
+    "date": "2026-12-01",
+    "runtime": "Linux / Node.js 24.23.0",
+    "npmCi": "passed",
+    "typescriptCheck": "passed",
+    "productionBuild": "passed",
+    "apiTests": {
+      "passed": 20,
+      "failed": 0
+    },
+    "sourceMatch": {
+      "checked": 41,
+      "mismatches": []
+    },
+    "localSmoke": {
+      "serverStarted": true,
+      "setupPreservesExistingKey": true,
+      "gateExchange": 200,
+      "ownerSetupRequired": true,
+      "assetsLoaded": 5,
+      "unauthenticatedBusinessAPI": 401
+    },
+    "portableBackupRestore": "SQLite integrity_check ok",
+    "liveDataBackup": "SQLite integrity_check ok; referenced media checked",
+    "limitations": [
+      "No hosting migration or domain purchase performed.",
+      "No native mobile app included.",
+      "Local walkthrough verified on Linux; Windows/macOS not tested.",
+      "Existing prelaunch feature limits documented in README-AR.md."
+    ]
+  },
+  "limitations": [
+    "Actual GitHub Codespaces account execution has not been tested. Configuration and official image availability were checked.",
+    "The supplied StackBlitz runtime lacks the native SQLite methods needed by this backend; v2 does not replace WebContainer or make that backend compatible.",
+    "Windows and macOS execution not tested.",
+    "Live hosting and data were not migrated or changed. No external account/repository created.",
+    "Existing API runtime/tests are unchanged; v1 API results above are previous verification, not a new v2 API test run."
+  ]
+}

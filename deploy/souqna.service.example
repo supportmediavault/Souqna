@@ -1,0 +1,24 @@
+[Unit]
+Description=Souqna private prelaunch
+After=network.target
+
+[Service]
+Type=simple
+User=souqna
+Group=souqna
+WorkingDirectory=/opt/souqna
+EnvironmentFile=/etc/souqna/app.env
+# Adjust this path to the actual Node 24 executable on the destination.
+ExecStart=/usr/local/bin/node server/index.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/souqna
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

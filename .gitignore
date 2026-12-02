@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.output/
+.tanstack/
+.local/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+backups/
+*.log

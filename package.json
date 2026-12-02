@@ -1,0 +1,40 @@
+{
+  "name": "souqna-marketplace-staging",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "start": "node server/index.mjs",
+    "test": "node --test tests/staging-api*.mjs",
+    "setup:local": "node scripts/setup-local.mjs",
+    "start:local": "node --env-file=.env.local server/index.mjs",
+    "check:runtime": "node scripts/check-runtime.mjs",
+    "test:dev": "node --test scripts/dev-workflow.test.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-router": "latest",
+    "@tanstack/react-start": "latest",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "latest",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "zod": "^4.1.0",
+    "sharp": "0.35.6",
+    "multer": "2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "latest",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.0"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

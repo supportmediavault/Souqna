@@ -1,0 +1,14 @@
+{
+  "errors": [],
+  "checks": [
+    "coordinated startup",
+    "private gate and owner setup page",
+    "private development files denied",
+    "React hot reload preserves input",
+    "owner creation through proxy and reload persistence",
+    "mobile no horizontal overflow",
+    "both children stopped"
+  ],
+  "failedResponses": [],
+  "shutdownExit": 0
+}

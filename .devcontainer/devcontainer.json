@@ -1,0 +1,34 @@
+{
+  "name": "Souqna — Node 24",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:5.2.7-24-bookworm",
+  "remoteUser": "node",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": {
+      "label": "Souqna web preview",
+      "onAutoForward": "notify"
+    },
+    "3100": {
+      "label": "Souqna internal API — do not forward",
+      "onAutoForward": "ignore"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
+  "remoteEnv": {
+    "DEV_HOST": "0.0.0.0"
+  },
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "files.autoSave": "afterDelay",
+        "search.exclude": {
+          "**/.local/**": true,
+          "**/node_modules/**": true
+        }
+      }
+    }
+  }
+}

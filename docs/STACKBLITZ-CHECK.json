@@ -1,0 +1,17 @@
+{
+  "checkedAt": "2026-12-01",
+  "method": "Actual StackBlitz WebContainer terminal in a separate browser session of the shared project; no project save or public fork performed",
+  "nodeVersion": "v24.22.2",
+  "sqliteProbe": {
+    "module": "node:sqlite",
+    "constructor": "DatabaseSync(':memory:')",
+    "exec": "undefined",
+    "prepare": "undefined",
+    "close": "undefined"
+  },
+  "immediatePreviewFailure": "Vite forwards /api/auth/status to 127.0.0.1:3000 while dev launches Vite only and backend defaults to 3100",
+  "conclusion": "The unchanged real backend cannot run on this WebContainer runtime. Matching the port does not supply missing SQLite methods.",
+  "sharp": "Probe did not finish within capture interval; no compatibility conclusion drawn",
+  "productionBackendChanged": false,
+  "reference": "https://github.com/stackblitz/webcontainer-core/issues/2150"
+}
