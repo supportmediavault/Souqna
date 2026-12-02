@@ -2,7 +2,7 @@ import { createApp, rejectUpgrade } from './app.mjs';
 const port = Number(process.env.PORT ?? 3100);
 const host = process.env.HOST ?? '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');
-if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Staging must bind to a loopback address.');
+if (!['127.0.0.1', '::1', 'localhost', '0.0.0.0'].includes(host)) throw new Error('Staging must bind to a loopback address or 0.0.0.0.');
 const { app, close } = createApp();
 const server = app.listen(port, host, () => console.log(`Souqna private staging listening on ${host}:${port}`));
 server.on('upgrade', rejectUpgrade);
