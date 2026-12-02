@@ -70,26 +70,27 @@ export function createApp(options = {}) {
       const result = store.tx(() => security.exchange(req, res, input.token));
       res.json(result);
     });
-  app.use((req, res, next) => {
+  app.use((req, _res, next) => {
     security.origin(req, false);
     req.identity = security.current(req);
-    if (!req.identity.gate) {
-      if (req.path.startsWith('/api/') || req.path.startsWith('/media/') || !['GET', 'HEAD'].includes(req.method)) fail(403, 'رابط الوصول الخاص مطلوب للدخول.');
-      return res.redirect(302, '/access');
-    }
     next();
   });
   app.get('/api/health', (_req, res) => res.json({ ok: true, environment: 'staging' }));
   app.use('/api', (req, _res, next) => {
     if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
       security.origin(req); security.csrf(req, req.identity);
-      security.limit('writes', req.identity.session?.id ?? req.identity.gate.id, 120, 60000);
+      security.limit('writes', req.identity.session?.id ?? req.identity.gate?.id ?? req.ip, 120, 60000);
       if (req.path !== '/uploads' && !req.is('application/json')) fail(415, 'يجب إرسال الطلب بصيغة JSON.');
     }
     next();
   }, express.json({ limit: '32kb', strict: true }));
   installAuth(app, ctx);
-  app.use('/api', (req, _res, next) => { security.requireCurrent(req); next(); });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' && req.path === '/state') return next();
+    if (!req.identity?.gate) return res.status(403).json({ error: 'رابط الوصول الخاص مطلوب للدخول.' });
+    security.requireCurrent(req);
+    next();
+  });
   installDomain(app, ctx); installUploads(app, ctx);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'المسار المطلوب غير موجود.' }));
   app.use('/media', (_req, res) => res.status(404).json({ error: 'الصورة غير موجودة.' }));
@@ -120,4 +121,6 @@ export function createApp(options = {}) {
 export function rejectUpgrade(_request, socket) {
   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
-```[cite: 9, 14]
+```[cite: 4]
+
+ملاحظة سريعة بخصوص `GET /media/:filename` في `server/uploads.mjs`: إذا فتحت واجهة السوق للزائر غير المسجل وكانت صور المنتجات مرفوعة على `/media/...webp`، هل تريد أن أرسل لك تعديل `server/uploads.mjs` أيضاً ليسمح بعرض صور المنتجات المنشورة للزائر العام، أم ننتقل مباشرة إلى **`src/App.tsx`**؟

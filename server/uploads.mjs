@@ -64,14 +64,15 @@ export function installUploads(app, { store, security, mediaDir }) {
     res.status(201).json({ url: '/media/' + filename });
   });
   app.get('/media/:filename', (req, res) => {
-    const current = security.requireCurrent(req);
+    const current = security.current(req);
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.webp$/.test(req.params.filename)) fail(404, 'الصورة غير موجودة.');
     const upload = store.db.prepare('SELECT * FROM uploads WHERE filename=?').get(req.params.filename);
     if (!upload) fail(404, 'الصورة غير موجودة.');
     const state = store.read(); const url = '/media/' + upload.filename;
-    const visible = current.user.role === 'owner' || upload.user_id === current.user.id
-      || state.products.some(product => product.image === url && canSeeProduct(state, current.user, product))
-      || state.orders.some(order => order.image === url && canSeeOrder(current.user, order));
+    const user = current.user ?? null;
+    const visible = Boolean(user && (user.role === 'owner' || upload.user_id === user.id))
+      || state.products.some(product => product.image === url && canSeeProduct(state, user, product))
+      || (Boolean(user) && state.orders.some(order => order.image === url && canSeeOrder(user, order)));
     if (!visible) fail(404, 'الصورة غير موجودة.');
     res.set('Cache-Control', 'private, no-store').type('image/webp').sendFile(path.join(mediaDir, upload.filename));
   });

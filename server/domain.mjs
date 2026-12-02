@@ -7,13 +7,31 @@ const round = amount => Math.round(amount * 1000) / 1000;
 const owner = user => { if (user.role !== 'owner') fail(403, 'هذه العملية متاحة لمالك المنصة فقط.'); };
 const capacity = (items, max) => { if (items.length >= max) fail(409, 'وصلت إلى الحد المسموح به حالياً. تواصل مع المالك.'); };
 const publicOrder = ({ _inventoryDeducted, ...order }) => order;
-export const canSeeProduct = (state, user, product) => user.role === 'owner'
-  || (user.role === 'merchant' && user.storeId === product.storeId)
+export const canSeeProduct = (state, user, product) => (user && user.role === 'owner')
+  || (user && user.role === 'merchant' && user.storeId === product.storeId)
   || (product.status === 'published' && state.stores.some(store => store.id === product.storeId && store.status === 'active'));
-export const canSeeOrder = (user, order) => user.role === 'owner' || order.customerId === user.id
+export const canSeeOrder = (user, order) => Boolean(user) && (user.role === 'owner' || order.customerId === user.id
   || (user.role === 'merchant' && user.storeId === order.storeId && ['purchase', 'sourcing'].includes(order.kind))
-  || (user.role === 'courier' && user.courierId === order.courierId && order.kind === 'delivery');
+  || (user.role === 'courier' && user.courierId === order.courierId && order.kind === 'delivery'));
+export function buildPublicState(state, csrfToken = null) {
+  const products = state.products.filter(product => canSeeProduct(state, null, product));
+  return {
+    demo: false,
+    environment: 'staging',
+    csrfToken,
+    user: null,
+    products,
+    stores: state.stores.filter(s => s.status === 'active'),
+    couriers: state.couriers.filter(c => c.status === 'active'),
+    orders: [],
+    favorites: [],
+    restockRequests: [],
+    tickets: [],
+    settings: state.settings,
+  };
+}
 export function buildState(store, state, user, csrfToken) {
+  if (!user) return buildPublicState(state, csrfToken);
   const products = state.products.filter(product => canSeeProduct(state, user, product));
   const visibleIds = new Set(products.map(product => product.id));
   const prefs = store.preferences(user.id);
@@ -71,7 +89,7 @@ export function installDomain(app, ctx) {
     };
   }
   app.get('/api/state', (req, res) => {
-    const current = security.requireCurrent(req);
+    const current = security.current(req);
     res.json(buildState(store, store.read(), current.user, current.csrf));
   });
   for (const [route, key] of [['favorites', 'favorites'], ['restock', 'restockRequests']]) {
