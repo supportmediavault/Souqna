@@ -87,6 +87,7 @@ export function createApp(options = {}) {
   installAuth(app, ctx);
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' && req.path === '/state') return next();
+    if (req.path.startsWith('/auth/')) return next();
     if (!req.identity?.gate) return res.status(403).json({ error: 'رابط الوصول الخاص مطلوب للدخول.' });
     security.requireCurrent(req);
     next();

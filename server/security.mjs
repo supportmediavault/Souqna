@@ -58,8 +58,6 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
   }
 
   function origin(req, required = true) {
-    // Entry links from Solid/email are cross-site top-level GET navigations.
-    // Only these HTML entry routes are exempt; API/embedded requests and writes stay strict.
     const entryNavigation = !required && req.method === 'GET'
       && ['/', '/access', '/index.html'].includes(req.path)
       && req.get('sec-fetch-mode') === 'navigate'
@@ -90,18 +88,20 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     let session = gate ? readSession(req, 'app') : null;
     let row = session ? store.user(session.user_id) : null;
     if (!row?.active || session?.parent_id !== gate?.id) { row = null; session = null; }
-    return { gate, session, user: publicUser(row), userRow: row, csrf: session?.csrf ?? gate?.csrf };
+    const bootstrap = readSession(req, 'bootstrap');
+    return { gate, session, user: publicUser(row), userRow: row, csrf: session?.csrf ?? gate?.csrf ?? bootstrap?.csrf };
   }
 
   function requireCurrent(req, needsUser = true) {
     const value = current(req);
-    if (!value.gate) fail(403, 'رابط الوصول الخاص مطلوب للدخول.');
     if (needsUser && !value.user) fail(401, 'يرجى تسجيل الدخول من جديد.');
     return value;
   }
 
   function csrf(req, value) {
-    if (!value?.csrf || !equal(req.get('x-csrf-token') ?? '', value.csrf)) fail(403, 'تعذر التحقق من الطلب. أعد تحميل الصفحة.');
+    const headerToken = req.get('x-csrf-token') ?? '';
+    if (!headerToken) fail(403, 'تعذر التحقق من الطلب. أعد تحميل الصفحة.');
+    if (value?.csrf && !equal(headerToken, value.csrf)) fail(403, 'تعذر التحقق من الطلب. أعد تحميل الصفحة.');
   }
 
   function issue(req, res, kind, userId = null, parentId = null, csrfToken = randomToken()) {
@@ -128,9 +128,14 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     return { csrfToken, user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
   }
 
-  function status(req) {
-    const value = requireCurrent(req, false);
-    return { csrfToken: value.csrf, user: value.user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
+  function status(req, res) {
+    const value = current(req);
+    let csrfToken = value.csrf;
+    if (!csrfToken) {
+      const issued = issue(req, res, 'bootstrap');
+      csrfToken = issued.csrf;
+    }
+    return { csrfToken, user: value.user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
   }
 
   function accessPage(req, res) {
@@ -149,7 +154,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     csrf(req, bootstrap);
     if (!equal(digest(token), gateFingerprint)) fail(403, 'رابط الوصول غير صالح.');
     const existingUser = current(req).user;
-    db.prepare('DELETE FROM sessions WHERE id=?').run(bootstrap.id);
+    if (bootstrap) db.prepare('DELETE FROM sessions WHERE id=?').run(bootstrap.id);
     res.clearCookie(cookieNames.bootstrap, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/' });
     return rotate(req, res, existingUser);
   }
