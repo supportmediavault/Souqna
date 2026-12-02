@@ -138,6 +138,4 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
   }
   return { hashPassword, verifyPassword, limit, origin, current, requireCurrent, csrf, rotate, status, accessPage, exchange, cookieNames };
 }
-```[cite: 6, 14]
-
-قول لي إذا بدك أعطيك **`uploads.mjs`** بعدها، أو أي ملف ثاني من اللي عدّلناهم (`App.tsx`، `domain.mjs`، `db.mjs`، `AuthScreen.tsx`).
+```[cite: 6]
