@@ -9,6 +9,7 @@ export const digest = value => createHash('sha256').update(value).digest('hex');
 export const randomToken = () => randomBytes(32).toString('base64url');
 const equal = (a, b) => { const x = Buffer.from(a); const y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const TTL = { bootstrap: 10 * 60000, gate: 30 * 86400000, app: 12 * 3600000 };
+
 export function createSecurity(store, { accessToken, secureCookie, publicOrigin, rateMultiplier = 1 }) {
   const { db } = store;
   const gateFingerprint = digest(accessToken);
@@ -18,11 +19,13 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
   let lastCleanup = 0;
   const dummySalt = randomBytes(16).toString('hex');
   const dummyKey = randomBytes(64).toString('hex');
+
   async function expensive(work) {
     if (activeHashes >= 2) fail(429, 'خدمة تسجيل الدخول مشغولة. يرجى الانتظار قليلاً.');
     activeHashes++;
     try { return await work(); } finally { activeHashes--; }
   }
+
   async function hashPassword(password) {
     return expensive(async () => {
       const salt = randomBytes(16).toString('hex');
@@ -30,6 +33,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
       return `scrypt$131072$8$1$${salt}$${key.toString('hex')}`;
     });
   }
+
   async function verifyPassword(password, encoded) {
     return expensive(async () => {
       const parts = encoded?.split('$');
@@ -39,6 +43,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
       return equal(key.toString('hex'), valid ? parts[5] : dummyKey) && Boolean(valid);
     });
   }
+
   function limit(bucket, identity, maximum, windowMs) {
     const now = Date.now();
     if (now - lastCleanup > 60000) {
@@ -51,6 +56,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
       reset_at=CASE WHEN rate_limits.reset_at<=? THEN excluded.reset_at ELSE rate_limits.reset_at END RETURNING count`).get(digest(`${bucket}:${identity}`), now + windowMs, now, now);
     if (row.count > maximum * rateMultiplier) fail(429, 'طلبات كثيرة خلال وقت قصير. يرجى الانتظار والمحاولة لاحقاً.');
   }
+
   function origin(req, required = true) {
     // Entry links from Solid/email are cross-site top-level GET navigations.
     // Only these HTML entry routes are exempt; API/embedded requests and writes stay strict.
@@ -64,18 +70,21 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     const expected = publicOrigin ?? `${req.protocol}://${req.get('host')}`;
     if (!value || value !== expected) fail(403, 'تعذر التحقق من مصدر الطلب. أعد تحميل الصفحة.');
   }
+
   function cookieHash(req, kind) {
     const parts = (req.get('cookie') ?? '').split(';').map(value => value.trim()).filter(value => value.startsWith(cookieNames[kind] + '='));
     if (parts.length !== 1) return null;
     const value = parts[0].slice(cookieNames[kind].length + 1);
     return /^[A-Za-z0-9_-]{43}$/.test(value) ? digest(value) : null;
   }
+
   function readSession(req, kind) {
     const id = cookieHash(req, kind);
     if (!id) return null;
     const row = db.prepare('SELECT * FROM sessions WHERE id=? AND kind=? AND expires_at>? AND gate_fingerprint=?').get(id, kind, Date.now(), gateFingerprint);
     return row ?? null;
   }
+
   function current(req) {
     const gate = readSession(req, 'gate');
     let session = gate ? readSession(req, 'app') : null;
@@ -83,15 +92,18 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     if (!row?.active || session?.parent_id !== gate?.id) { row = null; session = null; }
     return { gate, session, user: publicUser(row), userRow: row, csrf: session?.csrf ?? gate?.csrf };
   }
+
   function requireCurrent(req, needsUser = true) {
     const value = current(req);
     if (!value.gate) fail(403, 'رابط الوصول الخاص مطلوب للدخول.');
     if (needsUser && !value.user) fail(401, 'يرجى تسجيل الدخول من جديد.');
     return value;
   }
+
   function csrf(req, value) {
     if (!value?.csrf || !equal(req.get('x-csrf-token') ?? '', value.csrf)) fail(403, 'تعذر التحقق من الطلب. أعد تحميل الصفحة.');
   }
+
   function issue(req, res, kind, userId = null, parentId = null, csrfToken = randomToken()) {
     const token = randomToken();
     const id = digest(token);
@@ -99,6 +111,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     res.cookie(cookieNames[kind], token, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/', maxAge: TTL[kind] });
     return { id, csrf: csrfToken };
   }
+
   function revokeBrowser(req, res) {
     const gateId = cookieHash(req, 'gate');
     const appId = cookieHash(req, 'app');
@@ -106,6 +119,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     if (appId) db.prepare('DELETE FROM sessions WHERE id=?').run(appId);
     res.clearCookie(cookieNames.app, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/' });
   }
+
   function rotate(req, res, user = null) {
     revokeBrowser(req, res);
     const csrfToken = randomToken();
@@ -113,10 +127,12 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     if (user) issue(req, res, 'app', user.id, gate.id, csrfToken);
     return { csrfToken, user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
   }
+
   function status(req) {
     const value = requireCurrent(req, false);
     return { csrfToken: value.csrf, user: value.user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
   }
+
   function accessPage(req, res) {
     if (req.method !== 'GET') return res.sendStatus(405);
     limit('access-page', req.ip, 80, 3600000);
@@ -126,6 +142,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     const script = `(()=>{const p=new URLSearchParams(location.hash.slice(1));const token=p.get('access');const invitation=p.get('invite');history.replaceState(null,'','/access');if(invitation&&/^[A-Za-z0-9_-]{43}$/.test(invitation))sessionStorage.setItem('souqna-invite',invitation);const el=document.getElementById('status');(async()=>{try{if(token){const r=await fetch('/api/access',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':${JSON.stringify(bootstrap.csrf)}},body:JSON.stringify({token})});if(!r.ok)throw new Error();location.replace('/');}else{const r=await fetch('/api/auth/status');if(r.ok)location.replace('/');else el.textContent='استخدم رابط الوصول الخاص الذي وصلك من صاحب المنصة.'}}catch{el.textContent='تعذر فتح الرابط. تحقق من رابط الوصول الخاص وحاول مجدداً.'}})()})();`;
     res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>وصول خاص — سوقنا</title><style>body{font-family:system-ui;max-width:42rem;margin:15vh auto;padding:2rem;background:#f6f5f0;color:#244f43}p{line-height:1.8}</style></head><body><h1>سوقنا</h1><p id="status">جارٍ التحقق من رابط الوصول…</p><noscript>يلزم تفعيل JavaScript لفتح رابط الوصول الخاص.</noscript><script nonce="${res.locals.nonce}">${script}</script></body></html>`);
   }
+
   function exchange(req, res, token) {
     origin(req);
     const bootstrap = readSession(req, 'bootstrap');
@@ -136,5 +153,6 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     res.clearCookie(cookieNames.bootstrap, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/' });
     return rotate(req, res, existingUser);
   }
+
   return { hashPassword, verifyPassword, limit, origin, current, requireCurrent, csrf, rotate, status, accessPage, exchange, cookieNames };
 }

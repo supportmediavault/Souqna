@@ -27,6 +27,7 @@ export function buildPublicState(state, csrfToken = null) {
     favorites: [],
     restockRequests: [],
     tickets: [],
+    priceAlerts: [],
     settings: state.settings,
   };
 }
@@ -35,12 +36,13 @@ export function buildState(store, state, user, csrfToken) {
   const products = state.products.filter(product => canSeeProduct(state, user, product));
   const visibleIds = new Set(products.map(product => product.id));
   const prefs = store.preferences(user.id);
+  const priceAlerts = typeof store.listPriceAlerts === 'function' ? store.listPriceAlerts(user) : [];
   const result = { demo: false, environment: 'staging', csrfToken, user, products,
     stores: state.stores.filter(s => s.status === 'active' || user.role === 'owner' || s.id === user.storeId),
     couriers: state.couriers.filter(c => c.status === 'active' || user.role === 'owner' || c.id === user.courierId),
     orders: state.orders.filter(order => canSeeOrder(user, order)).map(publicOrder),
     favorites: prefs.favorites.filter(id => visibleIds.has(id)), restockRequests: prefs.restockRequests.filter(id => visibleIds.has(id)),
-    tickets: state.tickets.filter(ticket => user.role === 'owner' || ticket.userId === user.id), settings: state.settings };
+    tickets: state.tickets.filter(ticket => user.role === 'owner' || ticket.userId === user.id), priceAlerts, settings: state.settings };
   if (user.role === 'owner') {
     const users = store.db.prepare('SELECT * FROM users ORDER BY created_at DESC').all().map(publicUser);
     result.admin = { users, invites: store.db.prepare('SELECT * FROM invites ORDER BY created_at DESC').all().map(publicInvite),
@@ -176,12 +178,27 @@ export function installDomain(app, ctx) {
     const product = state.products.find(p => p.id === req.params.id);
     if (!product || (user.role !== 'owner' && !(user.role === 'merchant' && user.storeId === product.storeId))) fail(404, 'المنتج غير موجود في متجرك.');
     requireMerchant(state, user, product.storeId);
+    const priceChanged = 'price' in input && Number(input.price) !== Number(product.price);
+    if (priceChanged && user.role !== 'merchant') {
+      fail(403, 'تعديل سعر المنتج متاح لحساب التاجر فقط.');
+    }
+    const oldPrice = Number(product.price);
     if (input.image) imageAllowed(state, user, input.image, product.storeId);
     const contentChanged = ['name', 'category', 'description', 'specs', 'variants', 'image'].some(key => key in input && JSON.stringify(input[key]) !== JSON.stringify(product[key]));
     const wasPublished = product.status === 'published';
     Object.assign(product, input, { updatedAt: iso() });
     if (wasPublished && contentChanged && !['draft', 'archived'].includes(input.status)) product.status = 'pending';
     if (product.status === 'pending') delete product.reviewNote;
+    if (priceChanged && typeof store.addPriceAlert === 'function') {
+      store.addPriceAlert({
+        storeId: product.storeId,
+        productId: product.id,
+        productName: product.name,
+        oldPrice,
+        newPrice: Number(product.price),
+        actorName: user.name,
+      });
+    }
     store.audit('product.updated', user, product.id);
   }));
   app.post('/api/products/:id/review', mutate(schemas.review, (state, input, user, req) => {

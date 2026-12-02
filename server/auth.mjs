@@ -46,6 +46,21 @@ export function installAuth(app, { store, security, ownerEmail }) {
     });
     res.json(result);
   });
+  app.post('/api/auth/register', async (req, res) => {
+    const input = parse(schemas.setup, req.body);
+    security.limit('register', req.ip, 20, 3600000);
+    if (req.identity.user) fail(409, 'سجّل الخروج أولاً لإنشاء حساب جديد.');
+    if (db.prepare('SELECT id FROM users WHERE email=?').get(input.email)) fail(409, 'يوجد حساب بهذا البريد الإلكتروني.');
+    const passwordHash = await security.hashPassword(input.password);
+    const result = store.tx(() => {
+      const current = recheck(req);
+      if (current.user) fail(409, 'سجّل الخروج أولاً لإنشاء حساب جديد.');
+      const user = createUser({ ...input, role: 'customer', passwordHash });
+      store.audit('auth.registered', user, user.id);
+      return security.rotate(req, res, user);
+    });
+    res.json(result);
+  });
   app.post('/api/auth/login', async (req, res) => {
     const input = parse(schemas.login, req.body);
     security.limit('login-ip', req.ip, 30, 15 * 60000);

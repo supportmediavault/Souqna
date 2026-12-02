@@ -33,6 +33,8 @@ export function openDatabase(dataDir) {
     CREATE TABLE IF NOT EXISTS uploads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), filename TEXT NOT NULL UNIQUE,
       bytes INTEGER NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, action TEXT NOT NULL, actor_name TEXT NOT NULL, entity_id TEXT, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS price_alerts (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, product_id TEXT NOT NULL,
+      product_name TEXT NOT NULL, old_price REAL NOT NULL, new_price REAL NOT NULL, actor_name TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits (id TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL);`);
   db.prepare('INSERT OR IGNORE INTO workspace(id,payload) VALUES(1,?)').run(JSON.stringify(initialState()));
   function tx(work) {
@@ -46,7 +48,20 @@ export function openDatabase(dataDir) {
   const preferences = userId => JSON.parse(db.prepare('SELECT payload FROM preferences WHERE user_id=?').get(userId)?.payload ?? '{"favorites":[],"restockRequests":[]}');
   const savePreferences = (userId, value) => db.prepare('INSERT INTO preferences(user_id,payload) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload').run(userId, JSON.stringify(value));
   const audit = (action, actor, entityId = null) => db.prepare('INSERT INTO audit(id,action,actor_name,entity_id,created_at) VALUES(?,?,?,?,?)').run(randomUUID(), action, actor?.name ?? 'النظام', entityId, iso());
-  return { db, tx, read, save, user, preferences, savePreferences, audit, close: () => db.close() };
+  const addPriceAlert = ({ storeId, productId, productName, oldPrice, newPrice, actorName }) => db.prepare(
+    'INSERT INTO price_alerts(id,store_id,product_id,product_name,old_price,new_price,actor_name,created_at) VALUES(?,?,?,?,?,?,?,?)'
+  ).run(randomUUID(), storeId, productId, productName, oldPrice, newPrice, actorName, iso());
+  const listPriceAlerts = (user) => {
+    if (!user) return [];
+    if (user.role === 'owner') {
+      return db.prepare('SELECT id,store_id AS storeId,product_id AS productId,product_name AS productName,old_price AS oldPrice,new_price AS newPrice,actor_name AS actorName,created_at AS createdAt FROM price_alerts ORDER BY created_at DESC,rowid DESC LIMIT 200').all();
+    }
+    if (user.role === 'merchant' && user.storeId) {
+      return db.prepare('SELECT id,store_id AS storeId,product_id AS productId,product_name AS productName,old_price AS oldPrice,new_price AS newPrice,actor_name AS actorName,created_at AS createdAt FROM price_alerts WHERE store_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200').all(user.storeId);
+    }
+    return [];
+  };
+  return { db, tx, read, save, user, preferences, savePreferences, audit, addPriceAlert, listPriceAlerts, close: () => db.close() };
 }
 export function publicInvite(row) {
   return { id: row.id, email: row.email, role: row.role, expiresAt: row.expires_at,
