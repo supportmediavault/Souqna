@@ -24,7 +24,7 @@ export function installAuth(app, { store, security, ownerEmail }) {
     db.prepare('INSERT INTO users(id,email,name,role,store_id,courier_id,active,password_hash,created_at) VALUES(?,?,?,?,?,?,1,?,?)').run(id, email, name, role, storeId, courierId, passwordHash, iso());
     return publicUser(store.user(id));
   }
-  app.get('/api/auth/status', (req, res) => res.json(security.status(req)));
+  app.get('/api/auth/status', (req, res) => res.json(security.status(req, res)));
   app.post('/api/auth/invite', (req, res) => {
     security.limit('invite-check', req.identity.gate.id, 60, 60000);
     const input = parse(schemas.inviteQuery, req.body);
