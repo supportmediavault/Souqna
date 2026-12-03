@@ -27,6 +27,14 @@ export function publicInvite(row) {
   };
 }
 
+const toActiveInt = (val, fallback = 1) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  const n = Number(val);
+  if (Number.isNaN(n)) return fallback;
+  return n ? 1 : 0;
+};
+
 export function openDatabase() {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) throw new Error('DATABASE_URL is required');
@@ -108,7 +116,7 @@ export function openDatabase() {
     ]);
 
     if (ws.rows[0]?.payload) mem.workspace = JSON.parse(ws.rows[0].payload);
-    for (const r of users.rows) mem.users.set(r.id, { ...r, active: Number(r.active) });
+    for (const r of users.rows) mem.users.set(r.id, { ...r, active: toActiveInt(r.active, 1) });
     for (const r of sess.rows) mem.sessions.set(r.id, { ...r, expires_at: Number(r.expires_at) });
     for (const r of prefs.rows) mem.preferences.set(r.user_id, JSON.parse(r.payload));
     for (const r of invs.rows) mem.invites.set(r.id, r);
@@ -209,14 +217,15 @@ export function openDatabase() {
           if (s.startsWith('INSERT INTO users(')) {
             const [id, email, name, role, store_id, courier_id, active, password_hash, created_at] = p;
             const normalizedEmail = String(email ?? '').trim().toLowerCase();
+            const activeInt = toActiveInt(active, 1);
             const record = {
               id,
               email: normalizedEmail,
               name,
               role,
-              store_id,
-              courier_id,
-              active: Number(active),
+              store_id: store_id ?? null,
+              courier_id: courier_id ?? null,
+              active: activeInt,
               password_hash,
               created_at,
             };
@@ -228,15 +237,16 @@ export function openDatabase() {
                  email=EXCLUDED.email, name=EXCLUDED.name, role=EXCLUDED.role,
                  store_id=EXCLUDED.store_id, courier_id=EXCLUDED.courier_id,
                  active=EXCLUDED.active, password_hash=EXCLUDED.password_hash`,
-              [id, normalizedEmail, name, role, store_id, courier_id, Number(active), password_hash, created_at]
+              [id, normalizedEmail, name, role, record.store_id, record.courier_id, activeInt, password_hash, created_at]
             );
             return { changes: 1 };
           }
           if (s.startsWith('UPDATE users SET active=? WHERE id=?')) {
             const [active, id] = p, u = mem.users.get(id);
+            const activeInt = toActiveInt(active, 1);
             if (u) {
-              u.active = Number(active);
-              q('UPDATE users SET active=$1 WHERE id=$2', [Number(active), id]);
+              u.active = activeInt;
+              q('UPDATE users SET active=$1 WHERE id=$2', [activeInt, id]);
             }
             return { changes: u ? 1 : 0 };
           }
