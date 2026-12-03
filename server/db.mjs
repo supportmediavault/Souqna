@@ -35,6 +35,11 @@ const toActiveInt = (val, fallback = 1) => {
   return n ? 1 : 0;
 };
 
+const toIsoOrNow = (val) => {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  return iso();
+};
+
 export function openDatabase() {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) throw new Error('DATABASE_URL is required');
@@ -116,7 +121,13 @@ export function openDatabase() {
     ]);
 
     if (ws.rows[0]?.payload) mem.workspace = JSON.parse(ws.rows[0].payload);
-    for (const r of users.rows) mem.users.set(r.id, { ...r, active: toActiveInt(r.active, 1) });
+    for (const r of users.rows) {
+      mem.users.set(r.id, {
+        ...r,
+        active: toActiveInt(r.active, 1),
+        created_at: toIsoOrNow(r.created_at),
+      });
+    }
     for (const r of sess.rows) mem.sessions.set(r.id, { ...r, expires_at: Number(r.expires_at) });
     for (const r of prefs.rows) mem.preferences.set(r.user_id, JSON.parse(r.payload));
     for (const r of invs.rows) mem.invites.set(r.id, r);
@@ -218,6 +229,7 @@ export function openDatabase() {
             const [id, email, name, role, store_id, courier_id, active, password_hash, created_at] = p;
             const normalizedEmail = String(email ?? '').trim().toLowerCase();
             const activeInt = toActiveInt(active, 1);
+            const createdAtIso = toIsoOrNow(created_at);
             const record = {
               id,
               email: normalizedEmail,
@@ -227,7 +239,7 @@ export function openDatabase() {
               courier_id: courier_id ?? null,
               active: activeInt,
               password_hash,
-              created_at,
+              created_at: createdAtIso,
             };
             mem.users.set(id, record);
             q(
@@ -236,8 +248,9 @@ export function openDatabase() {
                ON CONFLICT(id) DO UPDATE SET
                  email=EXCLUDED.email, name=EXCLUDED.name, role=EXCLUDED.role,
                  store_id=EXCLUDED.store_id, courier_id=EXCLUDED.courier_id,
-                 active=EXCLUDED.active, password_hash=EXCLUDED.password_hash`,
-              [id, normalizedEmail, name, role, record.store_id, record.courier_id, activeInt, password_hash, created_at]
+                 active=EXCLUDED.active, password_hash=EXCLUDED.password_hash,
+                 created_at=COALESCE(users.created_at, EXCLUDED.created_at)`,
+              [id, normalizedEmail, name, role, record.store_id, record.courier_id, activeInt, password_hash, createdAtIso]
             );
             return { changes: 1 };
           }
@@ -305,10 +318,11 @@ export function openDatabase() {
           if (s.startsWith('INSERT INTO invites(')) {
             const [id, email, role, store_id, courier_id, token_hash, expires_at, created_at] = p;
             const normalizedEmail = String(email ?? '').trim().toLowerCase();
-            mem.invites.set(id, { id, email: normalizedEmail, role, store_id, courier_id, token_hash, expires_at, used_at: null, revoked_at: null, created_at });
+            const createdAtIso = toIsoOrNow(created_at);
+            mem.invites.set(id, { id, email: normalizedEmail, role, store_id, courier_id, token_hash, expires_at, used_at: null, revoked_at: null, created_at: createdAtIso });
             q(
               'INSERT INTO invites(id,email,role,store_id,courier_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-              [id, normalizedEmail, role, store_id, courier_id, token_hash, expires_at, created_at]
+              [id, normalizedEmail, role, store_id, courier_id, token_hash, expires_at, createdAtIso]
             );
             return { changes: 1 };
           }
@@ -330,10 +344,11 @@ export function openDatabase() {
           }
           if (s.startsWith('INSERT INTO uploads(')) {
             const [id, user_id, filename, bytes, created_at] = p;
-            mem.uploads.set(filename, { id, user_id, filename, bytes: Number(bytes), created_at });
+            const createdAtIso = toIsoOrNow(created_at);
+            mem.uploads.set(filename, { id, user_id, filename, bytes: Number(bytes), created_at: createdAtIso });
             q(
               'INSERT INTO uploads(id,user_id,filename,bytes,created_at) VALUES($1,$2,$3,$4,$5)',
-              [id, user_id, filename, Number(bytes), created_at]
+              [id, user_id, filename, Number(bytes), createdAtIso]
             );
             return { changes: 1 };
           }
