@@ -310,12 +310,13 @@ function ProductReview({ product }: { product: Product }) {
   async function removeProduct() {
     setError('')
     const reasonText = deleteReason.trim()
+    const baseText = 'إذا كان المنتج مرتبطًا بطلبات سابقة فسيتم أرشفته وتصفير مخزونه بدل حذفه نهائيًا.'
     if (!await confirm({
-      title: `حذف «${product.name}» نهائيًا؟`,
-      text: reasonText ? `سبب الحذف: ${reasonText}` : 'سيتم حذف المنتج من القائمة. هل تريد المتابعة؟',
+      title: `تأكيد حذف «${product.name}»؟`,
+      text: reasonText ? `${baseText} سبب الحذف: ${reasonText}` : baseText,
       action: 'تأكيد الحذف',
     })) return
-    if (await act(`products/${endpoint(product.id)}`, { reason: reasonText || undefined }, 'تم حذف المنتج.', 'DELETE') !== false) {
+    if (await act(`products/${endpoint(product.id)}`, { reason: reasonText || undefined }, 'تم معالجة طلب حذف المنتج.', 'DELETE') !== false) {
       setDeleteReason('')
     } else {
       setError('تعذّر حذف المنتج. راجع الصلاحيات أو حاول مجددًا.')
