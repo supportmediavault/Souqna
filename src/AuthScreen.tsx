@@ -5,10 +5,22 @@ import a from './AuthScreen.module.css'
 
 type Props = { auth: AuthStatus; onAuthenticated: (status: AuthStatus) => void }
 
+function extractResetToken(): string {
+  const fromSession = sessionStorage.getItem('souqna-reset') || ''
+  if (/^[A-Za-z0-9_-]{43}$/.test(fromSession)) return fromSession
+  const searchParams = new URLSearchParams(window.location.search)
+  const fromQuery = searchParams.get('reset') || ''
+  if (/^[A-Za-z0-9_-]{43}$/.test(fromQuery)) return fromQuery
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const fromHash = hashParams.get('reset') || ''
+  return /^[A-Za-z0-9_-]{43}$/.test(fromHash) ? fromHash : ''
+}
+
 export default function AuthScreen({ auth, onAuthenticated }: Props) {
   const [invite, setInvite] = useState<{ email: string; role: string; expiresAt: string } | null>(null)
   const [inviteToken, setInviteToken] = useState('')
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
+  const [resetToken, setResetToken] = useState('')
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login')
   const [csrf, setCsrf] = useState(auth.csrfToken || '')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
@@ -34,6 +46,12 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
   }
 
   useEffect(() => {
+    const foundReset = extractResetToken()
+    if (foundReset) {
+      sessionStorage.setItem('souqna-reset', foundReset)
+      setResetToken(foundReset)
+      setMode('reset')
+    }
     const token = sessionStorage.getItem('souqna-invite')
     if (token) {
       setInviteToken(token)
@@ -55,11 +73,33 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
   }, [])
 
   const setup = auth.setupRequired
-  const enrolling = setup || Boolean(invite) || mode === 'register'
+  const enrolling = setup || Boolean(invite) || mode === 'register' || mode === 'reset'
   const roleLabels: Record<string, string> = {
     merchant: 'التاجر',
     courier: 'شركة التوصيل',
     customer: 'المستخدم',
+  }
+
+  async function postAuth(endpoint: string, payload: unknown) {
+    let tokenCsrf = await ensureCsrf()
+    let r = await fetch('/api/auth/' + endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
+      body: JSON.stringify(payload),
+    })
+    if (r.status === 403) {
+      tokenCsrf = await ensureCsrf(true)
+      r = await fetch('/api/auth/' + endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
+        body: JSON.stringify(payload),
+      })
+    }
+    const data = await r.json()
+    if (!r.ok) throw new Error(data.error || 'تعذّر إتمام الطلب.')
+    return data
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -71,25 +111,26 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
     setInfo('')
     try {
       if (!setup && !invite && mode === 'forgot') {
-        let tokenCsrf = await ensureCsrf()
-        let r = await fetch('/api/auth/forgot-password', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
-          body: JSON.stringify({ email: cleanEmail }),
-        })
-        if (r.status === 403) {
-          tokenCsrf = await ensureCsrf(true)
-          r = await fetch('/api/auth/forgot-password', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
-            body: JSON.stringify({ email: cleanEmail }),
-          })
+        const data = await postAuth('forgot-password', { email: cleanEmail })
+        setInfo(data.message || 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.')
+        if (data.resetToken) {
+          setResetToken(data.resetToken)
+          sessionStorage.setItem('souqna-reset', data.resetToken)
         }
-        const data = await r.json()
-        if (!r.ok) throw new Error(data.error || 'تعذّر إرسال طلب الاستعادة.')
-        setInfo(data.message || 'تم تسجيل طلب استعادة كلمة المرور.')
+        return
+      }
+
+      if (!setup && !invite && mode === 'reset') {
+        const activeToken = String(d.get('token') ?? resetToken ?? '').trim()
+        const newPassword = String(d.get('password') ?? '')
+        if (newPassword !== d.get('confirm')) {
+          setError('تأكيد كلمة المرور غير مطابق.')
+          return
+        }
+        const data = await postAuth('reset-password', { token: activeToken, password: newPassword })
+        sessionStorage.removeItem('souqna-reset')
+        setResetToken('')
+        onAuthenticated(data)
         return
       }
 
@@ -107,27 +148,9 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
             ? { name: String(d.get('name') ?? '').trim(), email: cleanEmail, password }
             : { email: cleanEmail, password }
 
-      let tokenCsrf = await ensureCsrf()
-      let r = await fetch('/api/auth/' + path, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
-        body: JSON.stringify(body),
-      })
-
-      if (r.status === 403) {
-        tokenCsrf = await ensureCsrf(true)
-        r = await fetch('/api/auth/' + path, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
-          body: JSON.stringify(body),
-        })
-      }
-
-      const data = await r.json()
-      if (!r.ok) throw new Error(data.error || 'تعذّر تسجيل الدخول.')
+      const data = await postAuth(path, body)
       sessionStorage.removeItem('souqna-invite')
+      sessionStorage.removeItem('souqna-reset')
       onAuthenticated(data)
     } catch (e) {
       setError((e as Error).message)
@@ -152,8 +175,10 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               : mode === 'register'
                 ? 'حساب جديد'
                 : mode === 'forgot'
-                  ? 'استعادة الحساب'
-                  : 'أهلًا بعودتك'}
+                  ? 'استعادة عبر البريد الإلكتروني'
+                  : mode === 'reset'
+                    ? 'تعيين كلمة مرور جديدة'
+                    : 'أهلًا بعودتك'}
         </p>
         <h1>
           {setup
@@ -164,7 +189,9 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
                 ? 'إنشاء حساب جديد'
                 : mode === 'forgot'
                   ? 'نسيت كلمة المرور'
-                  : 'تسجيل الدخول'}
+                  : mode === 'reset'
+                    ? 'إعادة تعيين كلمة المرور'
+                    : 'تسجيل الدخول'}
         </h1>
         <p className={a.description}>
           {setup
@@ -174,25 +201,40 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               : mode === 'register'
                 ? 'أنشئ حسابك لتصفّح المتاجر وإرسال الطلبات وحفظ المفضّلة.'
                 : mode === 'forgot'
-                  ? 'أدخل بريدك الإلكتروني لتسجيل طلب استعادة كلمة المرور.'
-                  : 'ادخل بحسابك للوصول إلى الصلاحيات المخصّصة إلك.'}
+                  ? 'أدخل بريدك الإلكتروني وسنرسل لك رابطًا لإعادة تعيين كلمة المرور.'
+                  : mode === 'reset'
+                    ? 'أدخل كلمة المرور الجديدة لحسابك (12 حرفًا على الأقل).'
+                    : 'ادخل بحسابك للوصول إلى الصلاحيات المخصّصة إلك.'}
         </p>
         <form onSubmit={submit} className={a.form}>
-          {enrolling && (
+          {(setup || invite || mode === 'register') && (
             <label>
               الاسم
               <input name="name" autoComplete="name" minLength={2} maxLength={100} required />
             </label>
           )}
-          {!invite && (
+          {!invite && mode !== 'reset' && (
             <label>
               البريد الإلكتروني
               <input name="email" type="email" autoComplete="username" dir="ltr" maxLength={254} required />
             </label>
           )}
+          {mode === 'reset' && (
+            <label>
+              رمز الاستعادة
+              <input
+                name="token"
+                dir="ltr"
+                defaultValue={resetToken}
+                onChange={e => setResetToken(e.target.value.trim())}
+                placeholder="الصق رمز الاستعادة من بريدك"
+                required
+              />
+            </label>
+          )}
           {mode !== 'forgot' && (
             <label>
-              كلمة المرور
+              {mode === 'reset' ? 'كلمة المرور الجديدة' : 'كلمة المرور'}
               <div className={a.password}>
                 <input
                   name="password"
@@ -242,8 +284,10 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
                   : mode === 'register'
                     ? 'إنشاء الحساب'
                     : mode === 'forgot'
-                      ? 'إرسال طلب الاستعادة'
-                      : 'دخول'}
+                      ? 'إرسال رابط الاستعادة'
+                      : mode === 'reset'
+                        ? 'حفظ كلمة المرور الجديدة'
+                        : 'دخول'}
             <ArrowLeft size={18} />
           </button>
         </form>
@@ -258,6 +302,19 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
             }}
           >
             نسيت كلمة المرور؟
+          </button>
+        )}
+        {!setup && !invite && mode === 'forgot' && resetToken && (
+          <button
+            className={a.back}
+            type="button"
+            onClick={() => {
+              setMode('reset')
+              setError('')
+              setInfo('')
+            }}
+          >
+            إدخال كلمة المرور الجديدة الآن
           </button>
         )}
         {!setup && !invite && (

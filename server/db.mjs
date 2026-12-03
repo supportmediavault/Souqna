@@ -56,6 +56,7 @@ export function openDatabase() {
   const mem = {
     users: new Map(),
     sessions: new Map(),
+    passwordResets: new Map(),
     workspace: initialState(),
     preferences: new Map(),
     invites: new Map(),
@@ -83,6 +84,10 @@ export function openDatabase() {
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
         parent_id TEXT, csrf TEXT NOT NULL, gate_fingerprint TEXT NOT NULL, expires_at BIGINT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS password_resets (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE, expires_at BIGINT NOT NULL, used_at TEXT, created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS preferences (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS invites (
@@ -108,10 +113,11 @@ export function openDatabase() {
       [JSON.stringify(initialState())]
     );
 
-    const [ws, users, sess, prefs, invs, ups, aud, alerts, rl] = await Promise.all([
+    const [ws, users, sess, resets, prefs, invs, ups, aud, alerts, rl] = await Promise.all([
       pool.query('SELECT payload FROM workspace WHERE id=1'),
       pool.query('SELECT * FROM users ORDER BY created_at DESC'),
       pool.query('SELECT * FROM sessions'),
+      pool.query('SELECT * FROM password_resets'),
       pool.query('SELECT * FROM preferences'),
       pool.query('SELECT * FROM invites ORDER BY created_at DESC'),
       pool.query('SELECT * FROM uploads'),
@@ -129,6 +135,7 @@ export function openDatabase() {
       });
     }
     for (const r of sess.rows) mem.sessions.set(r.id, { ...r, expires_at: Number(r.expires_at) });
+    for (const r of resets.rows) mem.passwordResets.set(r.id, { ...r, expires_at: Number(r.expires_at) });
     for (const r of prefs.rows) mem.preferences.set(r.user_id, JSON.parse(r.payload));
     for (const r of invs.rows) mem.invites.set(r.id, r);
     for (const r of ups.rows) mem.uploads.set(r.filename, { ...r, bytes: Number(r.bytes) });
@@ -165,6 +172,10 @@ export function openDatabase() {
           }
           if (s.startsWith('SELECT * FROM users WHERE id=?')) {
             return mem.users.get(p[0]) ? { ...mem.users.get(p[0]) } : undefined;
+          }
+          if (s.startsWith('SELECT * FROM password_resets WHERE token_hash=?')) {
+            for (const r of mem.passwordResets.values()) if (r.token_hash === p[0]) return { ...r };
+            return undefined;
           }
           if (s.startsWith('SELECT * FROM invites WHERE token_hash=?')) {
             for (const i of mem.invites.values()) if (i.token_hash === p[0]) return { ...i };
@@ -254,6 +265,14 @@ export function openDatabase() {
             );
             return { changes: 1 };
           }
+          if (s.startsWith('UPDATE users SET name=? WHERE id=?')) {
+            const [name, id] = p, u = mem.users.get(id);
+            if (u) {
+              u.name = name;
+              q('UPDATE users SET name=$1 WHERE id=$2', [name, id]);
+            }
+            return { changes: u ? 1 : 0 };
+          }
           if (s.startsWith('UPDATE users SET active=? WHERE id=?')) {
             const [active, id] = p, u = mem.users.get(id);
             const activeInt = toActiveInt(active, 1);
@@ -270,6 +289,36 @@ export function openDatabase() {
               q('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, id]);
             }
             return { changes: u ? 1 : 0 };
+          }
+          if (s.startsWith('INSERT INTO password_resets(')) {
+            const [id, user_id, token_hash, expires_at, created_at] = p;
+            const createdAtIso = toIsoOrNow(created_at);
+            mem.passwordResets.set(id, {
+              id, user_id, token_hash, expires_at: Number(expires_at), used_at: null, created_at: createdAtIso,
+            });
+            q(
+              'INSERT INTO password_resets(id,user_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,$4,$5)',
+              [id, user_id, token_hash, Number(expires_at), createdAtIso]
+            );
+            return { changes: 1 };
+          }
+          if (s.startsWith('UPDATE password_resets SET used_at=? WHERE id=?')) {
+            const [usedAt, id] = p, r = mem.passwordResets.get(id);
+            if (r) {
+              r.used_at = usedAt;
+              q('UPDATE password_resets SET used_at=$1 WHERE id=$2', [usedAt, id]);
+            }
+            return { changes: r ? 1 : 0 };
+          }
+          if (s.startsWith('DELETE FROM password_resets WHERE user_id=?')) {
+            for (const [k, v] of mem.passwordResets.entries()) if (v.user_id === p[0]) mem.passwordResets.delete(k);
+            q('DELETE FROM password_resets WHERE user_id=$1', [p[0]]);
+            return { changes: 1 };
+          }
+          if (s.startsWith('DELETE FROM password_resets WHERE expires_at <= ?')) {
+            for (const [k, v] of mem.passwordResets.entries()) if (Number(v.expires_at) <= Number(p[0])) mem.passwordResets.delete(k);
+            q('DELETE FROM password_resets WHERE expires_at <= $1', [Number(p[0])]);
+            return { changes: 1 };
           }
           if (s.startsWith('INSERT INTO sessions(')) {
             const [id, kind, user_id, parent_id, csrf, gate_fingerprint, expires_at] = p;

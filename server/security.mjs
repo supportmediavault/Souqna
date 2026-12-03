@@ -49,6 +49,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     if (now - lastCleanup > 60000) {
       db.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').run(now);
       db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+      db.prepare('DELETE FROM password_resets WHERE expires_at <= ?').run(now);
       lastCleanup = now;
     }
     const row = db.prepare(`INSERT INTO rate_limits(id,count,reset_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET
@@ -112,18 +113,31 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     return { id, csrf: csrfToken };
   }
 
-  function revokeBrowser(req, res) {
+  function revokeBrowser(req, res, fullReset = false) {
     const gateId = cookieHash(req, 'gate');
     const appId = cookieHash(req, 'app');
-    if (gateId) db.prepare('DELETE FROM sessions WHERE id=? OR parent_id=?').run(gateId, gateId);
+    if (fullReset && gateId) {
+      db.prepare('DELETE FROM sessions WHERE id=? OR parent_id=?').run(gateId, gateId);
+    } else if (gateId) {
+      db.prepare('DELETE FROM sessions WHERE kind=? AND parent_id=?').run('app', gateId);
+    }
     if (appId) db.prepare('DELETE FROM sessions WHERE id=?').run(appId);
     res.clearCookie(cookieNames.app, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/' });
   }
 
   function rotate(req, res, user = null) {
-    revokeBrowser(req, res);
+    const existingGate = readSession(req, 'gate');
+    revokeBrowser(req, res, false);
     const csrfToken = randomToken();
-    const gate = issue(req, res, 'gate', null, null, csrfToken);
+    const gate = existingGate && existingGate.expires_at > Date.now()
+      ? (db.prepare('INSERT INTO sessions(id,kind,user_id,parent_id,csrf,gate_fingerprint,expires_at) VALUES(?,?,?,?,?,?,?)').run(existingGate.id, 'gate', null, null, csrfToken, gateFingerprint, existingGate.expires_at), { id: existingGate.id, csrf: csrfToken })
+      : issue(req, res, 'gate', null, null, csrfToken);
+    if (!existingGate) {
+      db.prepare('DELETE FROM sessions WHERE id=?').run(gate.id);
+      const freshGate = issue(req, res, 'gate', null, null, csrfToken);
+      if (user) issue(req, res, 'app', user.id, freshGate.id, csrfToken);
+      return { csrfToken, user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
+    }
     if (user) issue(req, res, 'app', user.id, gate.id, csrfToken);
     return { csrfToken, user, setupRequired: !db.prepare("SELECT id FROM users WHERE role='owner'").get() };
   }
@@ -144,7 +158,7 @@ export function createSecurity(store, { accessToken, secureCookie, publicOrigin,
     const prior = cookieHash(req, 'bootstrap');
     if (prior) db.prepare('DELETE FROM sessions WHERE id=? AND kind=?').run(prior, 'bootstrap');
     const bootstrap = issue(req, res, 'bootstrap');
-    const script = `(()=>{const p=new URLSearchParams(location.hash.slice(1));const token=p.get('access');const invitation=p.get('invite');history.replaceState(null,'','/access');if(invitation&&/^[A-Za-z0-9_-]{43}$/.test(invitation))sessionStorage.setItem('souqna-invite',invitation);const el=document.getElementById('status');(async()=>{try{if(token){const r=await fetch('/api/access',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':${JSON.stringify(bootstrap.csrf)}},body:JSON.stringify({token})});if(!r.ok)throw new Error();location.replace('/');}else{const r=await fetch('/api/auth/status');if(r.ok)location.replace('/');else el.textContent='استخدم رابط الوصول الخاص الذي وصلك من صاحب المنصة.'}}catch{el.textContent='تعذر فتح الرابط. تحقق من رابط الوصول الخاص وحاول مجدداً.'}})()})();`;
+    const script = `(()=>{const p=new URLSearchParams(location.hash.slice(1));const token=p.get('access');const invitation=p.get('invite');const reset=p.get('reset');history.replaceState(null,'','/access');if(invitation&&/^[A-Za-z0-9_-]{43}$/.test(invitation))sessionStorage.setItem('souqna-invite',invitation);if(reset&&/^[A-Za-z0-9_-]{43}$/.test(reset))sessionStorage.setItem('souqna-reset',reset);const el=document.getElementById('status');(async()=>{try{if(token){const r=await fetch('/api/access',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':${JSON.stringify(bootstrap.csrf)}},body:JSON.stringify({token})});if(!r.ok)throw new Error();location.replace('/');}else{const r=await fetch('/api/auth/status');if(r.ok)location.replace('/');else el.textContent='استخدم رابط الوصول الخاص الذي وصلك من صاحب المنصة.'}}catch{el.textContent='تعذر فتح الرابط. تحقق من رابط الوصول الخاص وحاول مجدداً.'}})()})();`;
     res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>وصول خاص — سوقنا</title><style>body{font-family:system-ui;max-width:42rem;margin:15vh auto;padding:2rem;background:#f6f5f0;color:#244f43}p{line-height:1.8}</style></head><body><h1>سوقنا</h1><p id="status">جارٍ التحقق من رابط الوصول…</p><noscript>يلزم تفعيل JavaScript لفتح رابط الوصول الخاص.</noscript><script nonce="${res.locals.nonce}">${script}</script></body></html>`);
   }
 
