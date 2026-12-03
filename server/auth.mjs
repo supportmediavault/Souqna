@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import net from 'node:net';
-import tls from 'node:tls';
 import { schemas, parse, fail } from './validation.mjs';
 import { publicUser, iso } from './db.mjs';
 import { digest, randomToken } from './security.mjs';
@@ -8,109 +6,35 @@ import { digest, randomToken } from './security.mjs';
 const normalizeEmail = (value) => String(value ?? '').trim().toLowerCase();
 
 async function sendResetEmail({ to, resetUrl, name }) {
-  const host = process.env.SMTP_HOST?.trim();
-  if (!host) return false;
-  const port = Number(process.env.SMTP_PORT || 587);
-  const secure = process.env.SMTP_SECURE === 'true' || port === 465;
-  const user = process.env.SMTP_USER?.trim() || '';
-  const pass = process.env.SMTP_PASS || '';
-  const from = process.env.SMTP_FROM?.trim() || user || 'noreply@souqna.local';
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!apiKey) return false;
+
+  const from = process.env.SMTP_FROM?.trim() || 'souqna.onlinee@gmail.com';
   const subject = 'إعادة تعيين كلمة المرور — سوقنا';
-  const textBody = `مرحباً ${name || ''}،\n\nلإعادة تعيين كلمة المرور الخاصة بحسابك في سوقنا، استخدم الرابط التالي (صالح لمدة 30 دقيقة):\n${resetUrl}\n\nإذا لم تطلب ذلك، يمكنك تجاهل هذه الرسالة.`;
+  const textContent = `مرحباً ${name || ''}،\n\nلإعادة تعيين كلمة المرور الخاصة بحسابك في سوقنا، استخدم الرابط التالي (صالح لمدة 30 دقيقة):\n${resetUrl}\n\nإذا لم تطلب ذلك، يمكنك تجاهل هذه الرسالة.`;
 
-  await new Promise((resolve, reject) => {
-    const socket = secure
-      ? tls.connect(port, host, { servername: host })
-      : net.connect(port, host);
-    let step = 0;
-    let buf = '';
-
-    const write = (line) => socket.write(line + '\r\n');
-    const finish = (err) => {
-      socket.destroy();
-      if (err) reject(err);
-      else resolve();
-    };
-
-    socket.setTimeout(10000, () => finish(new Error('SMTP timeout')));
-    socket.on('error', finish);
-    socket.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      if (!buf.includes('\r\n')) return;
-      const lines = buf.split('\r\n').filter(Boolean);
-      const last = lines[lines.length - 1] || '';
-      if (!/^\d{3} /.test(last)) return;
-      buf = '';
-      const code = Number(last.slice(0, 3));
-      if (code >= 400) return finish(new Error(`SMTP ${code}`));
-
-      if (step === 0) {
-        step = 1;
-        write(`EHLO localhost`);
-      } else if (step === 1) {
-        if (!secure && process.env.SMTP_STARTTLS === 'true') {
-          step = 15;
-          write('STARTTLS');
-        } else if (user) {
-          step = 2;
-          write('AUTH LOGIN');
-        } else {
-          step = 4;
-          write(`MAIL FROM:<${from}>`);
-        }
-      } else if (step === 15) {
-        const tlsSock = tls.connect({ socket, servername: host }, () => {
-          step = user ? 2 : 4;
-          tlsSock.on('data', (c) => {
-            buf += c.toString('utf8');
-            if (!/^\d{3} /.test(buf.trim().split('\r\n').pop() || '')) return;
-            const nCode = Number(buf.slice(0, 3));
-            buf = '';
-            if (nCode >= 400) return finish(new Error(`SMTP ${nCode}`));
-            if (step === 2) { step = 3; tlsSock.write(Buffer.from(user).toString('base64') + '\r\n'); }
-            else if (step === 4) { step = 5; tlsSock.write(`MAIL FROM:<${from}>\r\n`); }
-            else if (step === 5) { step = 6; tlsSock.write(`RCPT TO:<${to}>\r\n`); }
-            else if (step === 6) { step = 7; tlsSock.write('DATA\r\n'); }
-            else if (step === 7) {
-              step = 8;
-              tlsSock.write(
-                `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${textBody}\r\n.\r\n`
-              );
-            } else if (step === 8) {
-              step = 9;
-              tlsSock.write('QUIT\r\n');
-              finish();
-            }
-          });
-        });
-        tlsSock.on('error', finish);
-      } else if (step === 2) {
-        step = 3;
-        write(Buffer.from(user).toString('base64'));
-      } else if (step === 3) {
-        step = 4;
-        write(Buffer.from(pass).toString('base64'));
-      } else if (step === 4) {
-        step = 5;
-        write(`MAIL FROM:<${from}>`);
-      } else if (step === 5) {
-        step = 6;
-        write(`RCPT TO:<${to}>`);
-      } else if (step === 6) {
-        step = 7;
-        write('DATA');
-      } else if (step === 7) {
-        step = 8;
-        write(
-          `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${textBody}\r\n.`
-        );
-      } else if (step === 8) {
-        step = 9;
-        write('QUIT');
-        finish();
-      }
-    });
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'api-key': apiKey,
+    },
+    body: JSON.stringify({
+      sender: {
+        name: 'Souqna',
+        email: from,
+      },
+      to: [{ email: to, ...(name ? { name } : {}) }],
+      subject,
+      textContent,
+    }),
   });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Brevo API ${res.status}${errText ? `: ${errText}` : ''}`);
+  }
+
   return true;
 }
 
@@ -224,7 +148,7 @@ export function installAuth(app, { store, security, ownerEmail, publicOrigin, ac
       } catch (err) {
         console.error('[auth.reset_email]', err.message);
       }
-      if (process.env.NODE_ENV !== 'production' && !process.env.SMTP_HOST) {
+      if (process.env.NODE_ENV !== 'production' && !process.env.BREVO_API_KEY) {
         resetToken = token;
       }
     }
