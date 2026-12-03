@@ -3,6 +3,8 @@ import { schemas, parse, fail } from './validation.mjs';
 import { publicUser, iso } from './db.mjs';
 import { digest } from './security.mjs';
 
+const normalizeEmail = (value) => String(value ?? '').trim().toLowerCase();
+
 export function installAuth(app, { store, security, ownerEmail }) {
   const { db } = store;
   const recheck = (req, needsUser = false) => {
@@ -19,9 +21,11 @@ export function installAuth(app, { store, security, ownerEmail }) {
     return invitation;
   }
   function createUser({ email, name, role, passwordHash, storeId = null, courierId = null }) {
-    if (db.prepare('SELECT id FROM users WHERE email=?').get(email)) fail(409, 'يوجد حساب بهذا البريد الإلكتروني.');
+    const cleanEmail = normalizeEmail(email);
+    const cleanName = String(name ?? '').trim();
+    if (db.prepare('SELECT id FROM users WHERE email=?').get(cleanEmail)) fail(409, 'يوجد حساب بهذا البريد الإلكتروني.');
     const id = randomUUID();
-    db.prepare('INSERT INTO users(id,email,name,role,store_id,courier_id,active,password_hash,created_at) VALUES(?,?,?,?,?,?,1,?,?)').run(id, email, name, role, storeId, courierId, passwordHash, iso());
+    db.prepare('INSERT INTO users(id,email,name,role,store_id,courier_id,active,password_hash,created_at) VALUES(?,?,?,?,?,?,1,?,?)').run(id, cleanEmail, cleanName, role, storeId, courierId, passwordHash, iso());
     return publicUser(store.user(id));
   }
   app.get('/api/auth/status', (req, res) => res.json(security.status(req, res)));
@@ -33,14 +37,15 @@ export function installAuth(app, { store, security, ownerEmail }) {
   });
   app.post('/api/auth/setup', async (req, res) => {
     const input = parse(schemas.setup, req.body);
+    const cleanEmail = normalizeEmail(input.email);
     security.limit('setup', req.ip, 5, 3600000);
     if (db.prepare("SELECT id FROM users WHERE role='owner'").get()) fail(409, 'تم إعداد حساب المالك مسبقاً.');
-    if (ownerEmail && input.email !== ownerEmail) fail(403, 'يرجى استخدام بريد المالك المحدد.');
+    if (ownerEmail && cleanEmail !== normalizeEmail(ownerEmail)) fail(403, 'يرجى استخدام بريد المالك المحدد.');
     const passwordHash = await security.hashPassword(input.password);
     const result = store.tx(() => {
       recheck(req);
       if (db.prepare("SELECT id FROM users WHERE role='owner'").get()) fail(409, 'تم إعداد حساب المالك مسبقاً.');
-      const user = createUser({ ...input, role: 'owner', passwordHash });
+      const user = createUser({ ...input, email: cleanEmail, role: 'owner', passwordHash });
       store.audit('auth.owner_setup', user, user.id);
       return security.rotate(req, res, user);
     });
@@ -48,14 +53,15 @@ export function installAuth(app, { store, security, ownerEmail }) {
   });
   app.post('/api/auth/register', async (req, res) => {
     const input = parse(schemas.setup, req.body);
+    const cleanEmail = normalizeEmail(input.email);
     security.limit('register', req.ip, 20, 3600000);
     if (req.identity.user) fail(409, 'سجّل الخروج أولاً لإنشاء حساب جديد.');
-    if (db.prepare('SELECT id FROM users WHERE email=?').get(input.email)) fail(409, 'يوجد حساب بهذا البريد الإلكتروني.');
+    if (db.prepare('SELECT id FROM users WHERE email=?').get(cleanEmail)) fail(409, 'يوجد حساب بهذا البريد الإلكتروني.');
     const passwordHash = await security.hashPassword(input.password);
     const result = store.tx(() => {
       const current = recheck(req);
       if (current.user) fail(409, 'سجّل الخروج أولاً لإنشاء حساب جديد.');
-      const user = createUser({ ...input, role: 'customer', passwordHash });
+      const user = createUser({ ...input, email: cleanEmail, role: 'customer', passwordHash });
       store.audit('auth.registered', user, user.id);
       return security.rotate(req, res, user);
     });
@@ -63,9 +69,10 @@ export function installAuth(app, { store, security, ownerEmail }) {
   });
   app.post('/api/auth/login', async (req, res) => {
     const input = parse(schemas.login, req.body);
+    const cleanEmail = normalizeEmail(input.email);
     security.limit('login-ip', req.ip, 30, 15 * 60000);
-    security.limit('login-email', input.email, 8, 15 * 60000);
-    const row = db.prepare('SELECT * FROM users WHERE email=?').get(input.email);
+    security.limit('login-email', cleanEmail, 8, 15 * 60000);
+    const row = db.prepare('SELECT * FROM users WHERE email=?').get(cleanEmail);
     const valid = await security.verifyPassword(input.password, row?.password_hash);
     if (!valid || !row?.active) {
       store.audit('auth.login_failed', null, row?.id ?? null);
@@ -80,6 +87,17 @@ export function installAuth(app, { store, security, ownerEmail }) {
       return security.rotate(req, res, user);
     });
     res.json(result);
+  });
+  app.post('/api/auth/forgot-password', (req, res) => {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    if (!cleanEmail || !cleanEmail.includes('@')) fail(400, 'يرجى إدخال بريد إلكتروني صحيح.');
+    security.limit('forgot-password', cleanEmail, 6, 15 * 60000);
+    const row = db.prepare('SELECT id, email, name FROM users WHERE email=?').get(cleanEmail);
+    store.tx(() => {
+      recheck(req);
+      store.audit('auth.password_reset_requested', null, row?.id ?? null);
+    });
+    res.json({ ok: true, message: 'إذا كان البريد مسجلاً في المنصة، تم تسجيل طلب الاستعادة؛ يمكنك التواصل مع إدارة المنصة لإعادة ضبط كلمة المرور.' });
   });
   app.post('/api/auth/accept-invite', async (req, res) => {
     const input = parse(schemas.acceptInvite, req.body);

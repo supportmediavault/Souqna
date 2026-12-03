@@ -8,9 +8,10 @@ type Props = { auth: AuthStatus; onAuthenticated: (status: AuthStatus) => void }
 export default function AuthScreen({ auth, onAuthenticated }: Props) {
   const [invite, setInvite] = useState<{ email: string; role: string; expiresAt: string } | null>(null)
   const [inviteToken, setInviteToken] = useState('')
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
   const [csrf, setCsrf] = useState(auth.csrfToken || '')
   const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
   const [show, setShow] = useState(false)
 
@@ -64,22 +65,47 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const d = new FormData(e.currentTarget)
-    const password = String(d.get('password'))
-    if (enrolling && password !== d.get('confirm')) {
-      setError('تأكيد كلمة المرور غير مطابق.')
-      return
-    }
+    const cleanEmail = String(d.get('email') ?? '').trim().toLowerCase()
     setBusy(true)
     setError('')
+    setInfo('')
     try {
+      if (!setup && !invite && mode === 'forgot') {
+        let tokenCsrf = await ensureCsrf()
+        let r = await fetch('/api/auth/forgot-password', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
+          body: JSON.stringify({ email: cleanEmail }),
+        })
+        if (r.status === 403) {
+          tokenCsrf = await ensureCsrf(true)
+          r = await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': tokenCsrf },
+            body: JSON.stringify({ email: cleanEmail }),
+          })
+        }
+        const data = await r.json()
+        if (!r.ok) throw new Error(data.error || 'تعذّر إرسال طلب الاستعادة.')
+        setInfo(data.message || 'تم تسجيل طلب استعادة كلمة المرور.')
+        return
+      }
+
+      const password = String(d.get('password'))
+      if (enrolling && password !== d.get('confirm')) {
+        setError('تأكيد كلمة المرور غير مطابق.')
+        return
+      }
       const path = setup ? 'setup' : invite ? 'accept-invite' : mode === 'register' ? 'register' : 'login'
       const body = setup
-        ? { name: d.get('name'), email: d.get('email'), password }
+        ? { name: String(d.get('name') ?? '').trim(), email: cleanEmail, password }
         : invite
-          ? { token: inviteToken, name: d.get('name'), password }
+          ? { token: inviteToken, name: String(d.get('name') ?? '').trim(), password }
           : mode === 'register'
-            ? { name: d.get('name'), email: d.get('email'), password }
-            : { email: d.get('email'), password }
+            ? { name: String(d.get('name') ?? '').trim(), email: cleanEmail, password }
+            : { email: cleanEmail, password }
 
       let tokenCsrf = await ensureCsrf()
       let r = await fetch('/api/auth/' + path, {
@@ -125,7 +151,9 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               ? 'دعوة إلى ' + (roleLabels[invite.role] || 'المنصة')
               : mode === 'register'
                 ? 'حساب جديد'
-                : 'أهلًا بعودتك'}
+                : mode === 'forgot'
+                  ? 'استعادة الحساب'
+                  : 'أهلًا بعودتك'}
         </p>
         <h1>
           {setup
@@ -134,7 +162,9 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               ? 'فعّل حسابك'
               : mode === 'register'
                 ? 'إنشاء حساب جديد'
-                : 'تسجيل الدخول'}
+                : mode === 'forgot'
+                  ? 'نسيت كلمة المرور'
+                  : 'تسجيل الدخول'}
         </h1>
         <p className={a.description}>
           {setup
@@ -143,7 +173,9 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               ? 'الدعوة مخصّصة للبريد ' + invite.email
               : mode === 'register'
                 ? 'أنشئ حسابك لتصفّح المتاجر وإرسال الطلبات وحفظ المفضّلة.'
-                : 'ادخل بحسابك للوصول إلى الصلاحيات المخصّصة إلك.'}
+                : mode === 'forgot'
+                  ? 'أدخل بريدك الإلكتروني لتسجيل طلب استعادة كلمة المرور.'
+                  : 'ادخل بحسابك للوصول إلى الصلاحيات المخصّصة إلك.'}
         </p>
         <form onSubmit={submit} className={a.form}>
           {enrolling && (
@@ -158,28 +190,30 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               <input name="email" type="email" autoComplete="username" dir="ltr" maxLength={254} required />
             </label>
           )}
-          <label>
-            كلمة المرور
-            <div className={a.password}>
-              <input
-                name="password"
-                type={show ? 'text' : 'password'}
-                autoComplete={enrolling ? 'new-password' : 'current-password'}
-                dir="ltr"
-                minLength={enrolling ? 12 : 1}
-                maxLength={128}
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShow(v => !v)}
-                aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-              >
-                {show ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </label>
-          {enrolling && (
+          {mode !== 'forgot' && (
+            <label>
+              كلمة المرور
+              <div className={a.password}>
+                <input
+                  name="password"
+                  type={show ? 'text' : 'password'}
+                  autoComplete={enrolling ? 'new-password' : 'current-password'}
+                  dir="ltr"
+                  minLength={enrolling ? 12 : 1}
+                  maxLength={128}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShow(v => !v)}
+                  aria-label={show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                >
+                  {show ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </label>
+          )}
+          {enrolling && mode !== 'forgot' && (
             <>
               <small className={a.hint}>12 حرفًا على الأقل. استخدم كلمة مرور مختلفة عن حساباتك الأخرى.</small>
               <label>
@@ -196,6 +230,7 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               </label>
             </>
           )}
+          {info && <p className={a.hint} role="status">{info}</p>}
           {error && <p className={a.error} role="alert">{error}</p>}
           <button className={a.submit} disabled={busy} type="submit">
             {busy
@@ -206,10 +241,25 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
                   ? 'تفعيل الحساب'
                   : mode === 'register'
                     ? 'إنشاء الحساب'
-                    : 'دخول'}
+                    : mode === 'forgot'
+                      ? 'إرسال طلب الاستعادة'
+                      : 'دخول'}
             <ArrowLeft size={18} />
           </button>
         </form>
+        {!setup && !invite && mode === 'login' && (
+          <button
+            className={a.back}
+            type="button"
+            onClick={() => {
+              setMode('forgot')
+              setError('')
+              setInfo('')
+            }}
+          >
+            نسيت كلمة المرور؟
+          </button>
+        )}
         {!setup && !invite && (
           <button
             className={a.back}
@@ -217,9 +267,10 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
             onClick={() => {
               setMode(m => (m === 'login' ? 'register' : 'login'))
               setError('')
+              setInfo('')
             }}
           >
-            {mode === 'login' ? 'ما عندك حساب؟ أنشئ حسابًا الآن' : 'عندك حساب بالفعل؟ سجّل الدخول'}
+            {mode === 'login' ? 'ما عندك حساب؟ أنشئ حسابًا الآن' : 'العودة إلى تسجيل الدخول'}
           </button>
         )}
         {inviteToken && !setup && (
@@ -232,6 +283,7 @@ export default function AuthScreen({ auth, onAuthenticated }: Props) {
               setInviteToken('')
               setMode('login')
               setError('')
+              setInfo('')
             }}
           >
             عندي حساب بالفعل

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowLeft, Check, CheckCircle2, ChevronLeft, ClipboardList, Copy, Download, Headphones, LayoutDashboard, Package, Plus, RefreshCw, Search, Settings as SettingsIcon, ShieldCheck, Store as StoreIcon, Truck, Users, X } from 'lucide-react'
+import { ArrowLeft, Check, CheckCircle2, ChevronLeft, ClipboardList, Copy, Download, Headphones, LayoutDashboard, LogOut, Package, Plus, RefreshCw, Search, Settings as SettingsIcon, ShieldCheck, Store as StoreIcon, Trash2, Truck, User, Users, X } from 'lucide-react'
 import type { Courier, Invitation, Order, Product, Settings, State, Store, Ticket } from '../types'
 import s from './AdminPanel.module.css'
 
@@ -9,6 +9,8 @@ export type AdminPanelProps = {
   mutate: (path: string, body: unknown, message: string, method?: string) => Promise<any | false>
   onRefresh: () => void | Promise<unknown>
   onShop: () => void
+  onAccount?: () => void
+  onLogout?: () => void | Promise<unknown>
 }
 type Tab = 'overview' | 'stores' | 'couriers' | 'products' | 'orders' | 'users' | 'support' | 'settings' | 'audit'
 type Confirmation = { title: string; text: string; action: string }
@@ -28,11 +30,11 @@ const categories: Record<string, string> = { food: 'مطاعم ومأكولات'
 const roles: Record<string, string> = { owner: 'المالك', merchant: 'تاجر', courier: 'شركة توصيل', customer: 'عميل' }
 const statuses: Record<string, string> = { active: 'نشط', suspended: 'موقوف', draft: 'مسودة', pending: 'بانتظار المراجعة', published: 'منشور', rejected: 'مرفوض', archived: 'مؤرشف', requested: 'طلب جديد', accepted: 'مقبول', preparing: 'قيد التجهيز', ready: 'جاهز', in_transit: 'قيد التوصيل', delivered: 'مكتمل', cancelled: 'ملغى', open: 'مفتوحة', answered: 'تم الرد', closed: 'مغلقة' }
 const auditActions: Record<string, string> = {
-  'auth.owner_setup': 'إعداد حساب المالك', 'auth.login': 'تسجيل الدخول', 'auth.login_failed': 'محاولة دخول غير ناجحة', 'auth.logout': 'تسجيل الخروج', 'auth.registered': 'إنشاء حساب جديد', 'auth.invite_accepted': 'قبول دعوة', 'auth.password_changed': 'تغيير كلمة المرور',
+  'auth.owner_setup': 'إعداد حساب المالك', 'auth.login': 'تسجيل الدخول', 'auth.login_failed': 'محاولة دخول غير ناجحة', 'auth.logout': 'تسجيل الخروج', 'auth.registered': 'إنشاء حساب جديد', 'auth.invite_accepted': 'قبول دعوة', 'auth.password_changed': 'تغيير كلمة المرور', 'auth.password_reset_requested': 'طلب استعادة كلمة المرور',
   'stores.created': 'إضافة متجر', 'stores.updated': 'تحديث متجر', 'stores.suspended': 'إيقاف متجر', 'couriers.created': 'إضافة شركة توصيل', 'couriers.updated': 'تحديث شركة توصيل', 'couriers.suspended': 'إيقاف شركة توصيل',
-  'product.created': 'إضافة منتج', 'product.updated': 'تحديث منتج', 'product.published': 'اعتماد ونشر منتج', 'product.rejected': 'رفض منتج', 'image.uploaded': 'رفع صورة',
+  'product.created': 'إضافة منتج', 'product.updated': 'تحديث منتج', 'product.published': 'اعتماد ونشر منتج', 'product.rejected': 'رفض منتج', 'product.deleted': 'حذف منتج', 'image.uploaded': 'رفع صورة',
   'order.requested': 'إنشاء طلب', 'order.accepted': 'قبول طلب', 'order.preparing': 'بدء تجهيز طلب', 'order.ready': 'تجهيز طلب', 'order.in_transit': 'تحديث طلب إلى قيد التوصيل', 'order.delivered': 'إكمال طلب', 'order.cancelled': 'إلغاء طلب', 'delivery.requested': 'طلب عرض توصيل',
-  'invite.created': 'إنشاء دعوة', 'invite.revoked': 'إلغاء دعوة', 'user.activated': 'تفعيل حساب', 'user.suspended': 'إيقاف حساب', 'settings.updated': 'تحديث إعدادات المنصة', 'ticket.created': 'إنشاء استفسار', 'ticket.replied': 'الرد على استفسار', 'admin.export': 'تصدير البيانات التشغيلية',
+  'invite.created': 'إشاء دعوة', 'invite.revoked': 'إلغاء دعوة', 'user.activated': 'تفعيل حساب', 'user.suspended': 'إيقاف حساب', 'settings.updated': 'تحديث إعدادات المنصة', 'ticket.created': 'إنشاء استفسار', 'ticket.replied': 'الرد على استفسار', 'admin.export': 'تصدير البيانات التشغيلية',
 }
 const nav = [
   { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard },
@@ -53,7 +55,7 @@ const splitList = (value: string) => [...new Set(value.split(/[،,\n]/).map(item
 const matches = (query: string, ...values: (string | undefined)[]) => values.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
 const byRecent = <T extends { createdAt: string }>(items: T[]) => [...items].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
 
-export default function AdminPanel({ state, mutate, onRefresh, onShop }: AdminPanelProps) {
+export default function AdminPanel({ state, mutate, onRefresh, onShop, onAccount, onLogout }: AdminPanelProps) {
   const [tab, setTab] = useState<Tab>('overview')
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
@@ -127,7 +129,12 @@ export default function AdminPanel({ state, mutate, onRefresh, onShop }: AdminPa
     <div className={s.root} dir="rtl">
       <header className={s.header}>
         <div className={s.brand}><span className={s.brandIcon}><ShieldCheck size={25} /></span><div><span className={s.eyebrow}>{state.settings.name} · مساحة المالك</span><h1>إدارة المنصة</h1></div></div>
-        <div className={s.actions}><button className={s.secondary} disabled={busy} onClick={() => run(async () => { await onRefresh(); return true }, 'تم تحديث البيانات.')}><RefreshCw size={16} />تحديث</button><button className={s.primary} disabled={busy} onClick={onShop}>إدارة المنتجات<ArrowLeft size={16} /></button></div>
+        <div className={s.actions}>
+          {onAccount && <button type="button" className={s.secondary} disabled={busy} onClick={onAccount}><User size={16} />حسابي</button>}
+          <button type="button" className={s.secondary} disabled={busy} onClick={() => run(async () => { await onRefresh(); return true }, 'تم تحديث البيانات.')}><RefreshCw size={16} />تحديث</button>
+          <button type="button" className={s.primary} disabled={busy} onClick={onShop}>إدارة المنتجات<ArrowLeft size={16} /></button>
+          {onLogout && <button type="button" className={s.dangerText} disabled={busy} onClick={() => onLogout()}><LogOut size={16} />تسجيل الخروج</button>}
+        </div>
       </header>
       <div className={s.prelaunch}><span className={s.dot} /><span>{state.settings.notice || 'نسخة التجهيز الخاصة'}</span><span className={s.prelaunchLabel}>وصول خاص</span></div>
       <div className={s.layout}>
@@ -266,12 +273,13 @@ function Products({ onManageProducts }: { onManageProducts: () => void }) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('pending')
   const products = state.products.filter(product => (!status || product.status === status) && matches(query, product.name, state.stores.find(store => store.id === product.storeId)?.name))
-  return <><Heading title="المنتجات والمراجعة" text="راجع وصف المنتج وصورته، ثم اعتمد نشره أو أعده للتاجر مع ملاحظة."><button className={s.primary} disabled={busy} onClick={onManageProducts}><Plus size={16} />إدارة المنتجات</button></Heading><div className={s.toolbar}><SearchInput value={query} onChange={setQuery} label="ابحث عن منتج أو متجر" /><label className={s.filterLabel}>الحالة<select value={status} onChange={event => setStatus(event.target.value)}><option value="">كل الحالات</option>{['pending', 'published', 'draft', 'rejected', 'archived'].map(value => <option value={value} key={value}>{statuses[value]}</option>)}</select></label></div>{products.length ? <div className={s.stack}>{products.map(product => <ProductReview key={product.id} product={product} />)}</div> : <Empty title={status === 'pending' && !query ? 'لا توجد منتجات تنتظر المراجعة' : 'لا توجد منتجات مطابقة'} text="تظهر المنتجات هنا بعد أن يحفظها التاجر. يمكنك تغيير الحالة للاطلاع على بقية المنتجات." />}</>
+  return <><Heading title="المنتجات والمراجعة" text="راجع وصف المنتج وصورته، ثم اعتمد نشره أو أعده للتاجر مع ملاحظة أو احذفه."><button className={s.primary} disabled={busy} onClick={onManageProducts}><Plus size={16} />إدارة المنتجات</button></Heading><div className={s.toolbar}><SearchInput value={query} onChange={setQuery} label="ابحث عن منتج أو متجر" /><label className={s.filterLabel}>الحالة<select value={status} onChange={event => setStatus(event.target.value)}><option value="">كل الحالات</option>{['pending', 'published', 'draft', 'rejected', 'archived'].map(value => <option value={value} key={value}>{statuses[value]}</option>)}</select></label></div>{products.length ? <div className={s.stack}>{products.map(product => <ProductReview key={product.id} product={product} />)}</div> : <Empty title={status === 'pending' && !query ? 'لا توجد منتجات تنتظر المراجعة' : 'لا توجد منتجات مطابقة'} text="تظهر المنتجات هنا بعد أن يحفظها التاجر. يمكنك تغيير الحالة للاطلاع على بقية المنتجات." />}</>
 }
 function ProductReview({ product }: { product: Product }) {
   const { state, busy, act, confirm } = useAdmin()
   const store = state.stores.find(value => value.id === product.storeId)
   const [note, setNote] = useState('')
+  const [deleteReason, setDeleteReason] = useState('')
   const [error, setError] = useState('')
   const [stock, setStock] = useState(String(product.stock))
   const previousStock = useRef(product.stock)
@@ -299,7 +307,21 @@ function ProductReview({ product }: { product: Product }) {
     if (!await confirm({ title: `أرشفة «${product.name}»؟`, text: 'سيُزال المنتج من العرض مع الاحتفاظ ببياناته والطلبات السابقة.', action: 'تأكيد الأرشفة' })) return
     await act(`products/${endpoint(product.id)}`, { status: 'archived' }, 'تمت أرشفة المنتج.', 'PATCH')
   }
-  return <article className={s.productCard}><div className={s.productTop}><img src={product.image} alt={product.name} loading="lazy" /><div className={s.productTitle}><div className={s.rowBetween}><h3>{product.name}</h3><Badge value={product.status} /></div><p>{store?.name || 'المتجر غير متاح'} · {categories[product.category] || product.category}</p><strong>{money(product.price)}</strong><small>السعر محصور بالتاجر · المخزون: {number(product.stock)}</small></div></div><p className={s.description}>{product.description}</p><details className={s.disclosure}><summary>المواصفات والخيارات<ChevronLeft size={15} /></summary><dl className={s.details}>{Object.entries(product.specs).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}<div><dt>الخيارات</dt><dd>{product.variants.join('، ') || 'لا توجد خيارات'}</dd></div></dl></details>{product.reviewNote && <p className={s.inlineNote}>ملاحظة المراجعة: {product.reviewNote}</p>}{product.status === 'pending' && <div className={s.reviewArea}><label>ملاحظة للتاجر<small>مطلوبة عند الرفض</small><textarea rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>{store?.status !== 'active' && <p className={s.fieldError}>يجب تفعيل المتجر قبل نشر هذا المنتج.</p>}<div className={s.actions}><button className={s.primary} disabled={busy || store?.status !== 'active'} onClick={() => review('approve')}><Check size={16} />اعتماد ونشر</button><button className={s.dangerOutline} disabled={busy} onClick={() => review('reject')}>رفض مع ملاحظة</button></div></div>}<details className={s.disclosure}><summary>إدارة المخزون والأرشفة<ChevronLeft size={15} /></summary><form className={`${s.form} ${s.inventoryForm}`} onSubmit={saveInventory}><label>المخزون<input type="number" min="0" max="1000000" step="1" required value={stock} onChange={event => setStock(event.target.value)} /></label><button className={s.secondary} type="submit" disabled={busy}>حفظ التعديل</button></form>{product.status !== 'archived' && <button className={s.dangerText} disabled={busy} onClick={archive}>أرشفة المنتج</button>}</details><ErrorText>{error}</ErrorText></article>
+  async function removeProduct() {
+    setError('')
+    const reasonText = deleteReason.trim()
+    if (!await confirm({
+      title: `حذف «${product.name}» نهائيًا؟`,
+      text: reasonText ? `سبب الحذف: ${reasonText}` : 'سيتم حذف المنتج من القائمة. هل تريد المتابعة؟',
+      action: 'تأكيد الحذف',
+    })) return
+    if (await act(`products/${endpoint(product.id)}`, { reason: reasonText || undefined }, 'تم حذف المنتج.', 'DELETE') !== false) {
+      setDeleteReason('')
+    } else {
+      setError('تعذّر حذف المنتج. راجع الصلاحيات أو حاول مجددًا.')
+    }
+  }
+  return <article className={s.productCard}><div className={s.productTop}><img src={product.image} alt={product.name} loading="lazy" /><div className={s.productTitle}><div className={s.rowBetween}><h3>{product.name}</h3><Badge value={product.status} /></div><p>{store?.name || 'المتجر غير متاح'} · {categories[product.category] || product.category}</p><strong>{money(product.price)}</strong><small>السعر محصور بالتاجر · المخزون: {number(product.stock)}</small></div></div><p className={s.description}>{product.description}</p><details className={s.disclosure}><summary>المواصفات والخيارات<ChevronLeft size={15} /></summary><dl className={s.details}>{Object.entries(product.specs).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}<div><dt>الخيارات</dt><dd>{product.variants.join('، ') || 'لا توجد خيارات'}</dd></div></dl></details>{product.reviewNote && <p className={s.inlineNote}>ملاحظة المراجعة: {product.reviewNote}</p>}{product.status === 'pending' && <div className={s.reviewArea}><label>ملاحظة للتاجر<small>مطلوبة عند الرفض</small><textarea rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>{store?.status !== 'active' && <p className={s.fieldError}>يجب تفعيل المتجر قبل نشر هذا المنتج.</p>}<div className={s.actions}><button className={s.primary} disabled={busy || store?.status !== 'active'} onClick={() => review('approve')}><Check size={16} />اعتماد ونشر</button><button className={s.dangerOutline} disabled={busy} onClick={() => review('reject')}>رفض مع ملاحظة</button></div></div>}<details className={s.disclosure}><summary>إدارة المخزون والأرشفة والحذف<ChevronLeft size={15} /></summary><form className={`${s.form} ${s.inventoryForm}`} onSubmit={saveInventory}><label>المخزون<input type="number" min="0" max="1000000" step="1" required value={stock} onChange={event => setStock(event.target.value)} /></label><button className={s.secondary} type="submit" disabled={busy}>حفظ التعديل</button></form><div className={s.form}><label>سبب الحذف <small>اختياري</small><input type="text" maxLength={500} placeholder="اكتب سبب الحذف إن رغبت (اختياري)" value={deleteReason} onChange={event => setDeleteReason(event.target.value)} /></label><div className={s.actions}>{product.status !== 'archived' && <button className={s.secondary} type="button" disabled={busy} onClick={archive}>أرشفة المنتج</button>}<button className={s.dangerText} type="button" disabled={busy} onClick={removeProduct}><Trash2 size={15} />حذف المنتج</button></div></div></details><ErrorText>{error}</ErrorText></article>
 }
 
 function Orders() {

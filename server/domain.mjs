@@ -201,6 +201,30 @@ export function installDomain(app, ctx) {
     }
     store.audit('product.updated', user, product.id);
   }));
+  app.delete('/api/products/:id', (req, res) => {
+    const current = security.requireCurrent(req, true);
+    security.csrf(req, current);
+    owner(current.user);
+    const productId = String(req.params.id ?? '').trim();
+    if (!productId) fail(400, 'معرّف المنتج غير صالح.');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+    const response = store.tx(() => {
+      const state = store.read();
+      const index = state.products.findIndex(p => p.id === productId);
+      if (index === -1) fail(404, 'المنتج غير موجود.');
+      const [deleted] = state.products.splice(index, 1);
+      state.favorites = state.favorites.filter(id => id !== productId);
+      state.restockRequests = state.restockRequests.filter(id => id !== productId);
+      store.save(state);
+      store.audit('product.deleted', current.user, productId, {
+        name: deleted.name,
+        storeId: deleted.storeId,
+        reason: reason || null,
+      });
+      return buildState(store, state, current.user, current.csrf);
+    });
+    res.json({ ok: true, state: response });
+  });
   app.post('/api/products/:id/review', mutate(schemas.review, (state, input, user, req) => {
     owner(user);
     const product = state.products.find(p => p.id === req.params.id);
