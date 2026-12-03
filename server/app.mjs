@@ -50,7 +50,7 @@ export function createApp(options = {}) {
   const knownImages = imagePaths([path.join(clientDir, 'images'), path.join(publicDir, 'images')]);
   const ctx = { store, security, publicOrigin, accessToken, ownerEmail, mediaDir, knownImages };
   const app = express();
-  app.disable('x-powered-by'); app.set('trust proxy', 'loopback');
+  app.disable('x-powered-by'); app.set('trust proxy', 1);
   app.use((_req, res, next) => { res.locals.nonce = randomBytes(18).toString('base64'); next(); });
   app.use(helmet({ contentSecurityPolicy: { directives: {
     defaultSrc: ["'self'"], scriptSrc: ["'self'", (_req, res) => `'nonce-${res.locals.nonce}'`], scriptSrcAttr: ["'none'"],
