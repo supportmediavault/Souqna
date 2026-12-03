@@ -222,8 +222,6 @@ export function installDomain(app, ctx) {
         product.status = 'archived';
         product.stock = 0;
         product.updatedAt = iso();
-        state.favorites = state.favorites.filter(id => id !== productId);
-        state.restockRequests = state.restockRequests.filter(id => id !== productId);
         store.save(state);
         store.audit('product.archived', current.user, productId);
         return {
@@ -234,8 +232,6 @@ export function installDomain(app, ctx) {
       }
 
       const [deleted] = state.products.splice(index, 1);
-      state.favorites = state.favorites.filter(id => id !== productId);
-      state.restockRequests = state.restockRequests.filter(id => id !== productId);
       store.save(state);
       store.audit('product.deleted', current.user, productId);
       return {
