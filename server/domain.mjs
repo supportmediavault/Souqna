@@ -204,26 +204,49 @@ export function installDomain(app, ctx) {
   app.delete('/api/products/:id', (req, res) => {
     const current = security.requireCurrent(req, true);
     security.csrf(req, current);
-    owner(current.user);
     const productId = String(req.params.id ?? '').trim();
     if (!productId) fail(400, 'معرّف المنتج غير صالح.');
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
-    const response = store.tx(() => {
+    const outcome = store.tx(() => {
       const state = store.read();
       const index = state.products.findIndex(p => p.id === productId);
       if (index === -1) fail(404, 'المنتج غير موجود.');
+      const product = state.products[index];
+      const isOwner = current.user.role === 'owner';
+      const isStoreMerchant = current.user.role === 'merchant' && current.user.storeId === product.storeId;
+      if (!isOwner && !isStoreMerchant) fail(403, 'لا تملك صلاحية حذف هذا المنتج.');
+      if (isStoreMerchant) activeStore(state, product.storeId);
+
+      const hasOrders = state.orders.some(order => order.productId === productId);
+      if (hasOrders) {
+        product.status = 'archived';
+        product.stock = 0;
+        product.updatedAt = iso();
+        state.favorites = state.favorites.filter(id => id !== productId);
+        state.restockRequests = state.restockRequests.filter(id => id !== productId);
+        store.save(state);
+        store.audit('product.archived', current.user, productId);
+        return {
+          mode: 'archived',
+          message: 'المنتج مرتبط بطلبات سابقة، لذلك تم إخفاؤه وأرشفته بدل حذفه نهائياً.',
+          state: buildState(store, state, current.user, current.csrf),
+        };
+      }
+
       const [deleted] = state.products.splice(index, 1);
       state.favorites = state.favorites.filter(id => id !== productId);
       state.restockRequests = state.restockRequests.filter(id => id !== productId);
       store.save(state);
-      store.audit('product.deleted', current.user, productId, {
-        name: deleted.name,
-        storeId: deleted.storeId,
+      store.audit('product.deleted', current.user, productId);
+      return {
+        mode: 'deleted',
+        message: 'تم حذف المنتج بنجاح.',
+        deletedName: deleted.name,
         reason: reason || null,
-      });
-      return buildState(store, state, current.user, current.csrf);
+        state: buildState(store, state, current.user, current.csrf),
+      };
     });
-    res.json({ ok: true, state: response });
+    res.json({ ok: true, ...outcome });
   });
   app.post('/api/products/:id/review', mutate(schemas.review, (state, input, user, req) => {
     owner(user);
