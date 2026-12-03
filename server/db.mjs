@@ -36,6 +36,10 @@ export function openDatabase() {
     ssl: url.includes('localhost') || url.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
   });
 
+  pool.on('error', (err) => {
+    console.error('[db.pg.pool]', err.message);
+  });
+
   const mem = {
     users: new Map(),
     sessions: new Map(),
@@ -48,7 +52,10 @@ export function openDatabase() {
     rateLimits: new Map(),
   };
 
-  const q = (sql, params = []) => pool.query(sql, params).catch(() => {});
+  const q = (sql, params = []) =>
+    pool.query(sql, params).catch((err) => {
+      console.error('[db.pg.query]', err.message, '| SQL:', sql.slice(0, 120));
+    });
 
   const ready = (async () => {
     await pool.query(`
@@ -83,7 +90,10 @@ export function openDatabase() {
       CREATE TABLE IF NOT EXISTS rate_limits (id TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at BIGINT NOT NULL);
     `);
 
-    await pool.query('INSERT INTO workspace(id, payload) VALUES(1, $1) ON CONFLICT(id) DO NOTHING', [JSON.stringify(initialState())]);
+    await pool.query(
+      'INSERT INTO workspace(id, payload) VALUES(1, $1) ON CONFLICT(id) DO NOTHING',
+      [JSON.stringify(initialState())]
+    );
 
     const [ws, users, sess, prefs, invs, ups, aud, alerts, rl] = await Promise.all([
       pool.query('SELECT payload FROM workspace WHERE id=1'),
@@ -103,7 +113,9 @@ export function openDatabase() {
     for (const r of prefs.rows) mem.preferences.set(r.user_id, JSON.parse(r.payload));
     for (const r of invs.rows) mem.invites.set(r.id, r);
     for (const r of ups.rows) mem.uploads.set(r.filename, { ...r, bytes: Number(r.bytes) });
-    mem.audit = aud.rows.map(r => ({ id: r.id, action: r.action, actorName: r.actor_name, entityId: r.entity_id, createdAt: r.created_at }));
+    mem.audit = aud.rows.map(r => ({
+      id: r.id, action: r.action, actorName: r.actor_name, entityId: r.entity_id, createdAt: r.created_at,
+    }));
     mem.priceAlerts = alerts.rows.map(r => ({
       id: r.id, storeId: r.store_id, productId: r.product_id, productName: r.product_name,
       oldPrice: Number(r.old_price), newPrice: Number(r.new_price), actorName: r.actor_name, createdAt: r.created_at,
@@ -123,32 +135,42 @@ export function openDatabase() {
             return undefined;
           }
           if (s.startsWith('SELECT id FROM users WHERE email=?')) {
-            const e = String(p[0] ?? '').toLowerCase();
-            for (const u of mem.users.values()) if (u.email.toLowerCase() === e) return { id: u.id };
+            const e = String(p[0] ?? '').trim().toLowerCase();
+            for (const u of mem.users.values()) if (u.email.trim().toLowerCase() === e) return { id: u.id };
             return undefined;
           }
           if (s.startsWith('SELECT * FROM users WHERE email=?')) {
-            const e = String(p[0] ?? '').toLowerCase();
-            for (const u of mem.users.values()) if (u.email.toLowerCase() === e) return { ...u };
+            const e = String(p[0] ?? '').trim().toLowerCase();
+            for (const u of mem.users.values()) if (u.email.trim().toLowerCase() === e) return { ...u };
             return undefined;
           }
-          if (s.startsWith('SELECT * FROM users WHERE id=?')) return mem.users.get(p[0]) ? { ...mem.users.get(p[0]) } : undefined;
+          if (s.startsWith('SELECT * FROM users WHERE id=?')) {
+            return mem.users.get(p[0]) ? { ...mem.users.get(p[0]) } : undefined;
+          }
           if (s.startsWith('SELECT * FROM invites WHERE token_hash=?')) {
             for (const i of mem.invites.values()) if (i.token_hash === p[0]) return { ...i };
             return undefined;
           }
-          if (s.startsWith('SELECT * FROM invites WHERE id=?')) return mem.invites.get(p[0]) ? { ...mem.invites.get(p[0]) } : undefined;
+          if (s.startsWith('SELECT * FROM invites WHERE id=?')) {
+            return mem.invites.get(p[0]) ? { ...mem.invites.get(p[0]) } : undefined;
+          }
           if (s.startsWith('SELECT id FROM invites WHERE email=?')) {
-            const e = String(p[0] ?? '').toLowerCase(), now = String(p[1] ?? iso());
+            const e = String(p[0] ?? '').trim().toLowerCase(), now = String(p[1] ?? iso());
             for (const i of mem.invites.values()) {
-              if (i.email.toLowerCase() === e && !i.used_at && !i.revoked_at && i.expires_at > now) return { id: i.id };
+              if (i.email.trim().toLowerCase() === e && !i.used_at && !i.revoked_at && i.expires_at > now) {
+                return { id: i.id };
+              }
             }
             return undefined;
           }
-          if (s.startsWith('SELECT * FROM uploads WHERE filename=?')) return mem.uploads.get(p[0]) ? { ...mem.uploads.get(p[0]) } : undefined;
+          if (s.startsWith('SELECT * FROM uploads WHERE filename=?')) {
+            return mem.uploads.get(p[0]) ? { ...mem.uploads.get(p[0]) } : undefined;
+          }
           if (s.startsWith('SELECT * FROM sessions WHERE id=? AND kind=? AND expires_at>? AND gate_fingerprint=?')) {
             const [id, kind, exp, fp] = p, row = mem.sessions.get(id);
-            if (!row || row.kind !== kind || Number(row.expires_at) <= Number(exp) || row.gate_fingerprint !== fp) return undefined;
+            if (!row || row.kind !== kind || Number(row.expires_at) <= Number(exp) || row.gate_fingerprint !== fp) {
+              return undefined;
+            }
             return { ...row };
           }
           if (s.includes('INTO rate_limits')) {
@@ -157,40 +179,86 @@ export function openDatabase() {
               ? { id, count: 1, reset_at: Number(resetAt) }
               : { id, count: Number(cur.count) + 1, reset_at: Number(cur.reset_at) };
             mem.rateLimits.set(id, next);
-            q('INSERT INTO rate_limits(id,count,reset_at) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET count=EXCLUDED.count, reset_at=EXCLUDED.reset_at', [next.id, next.count, next.reset_at]);
+            q(
+              'INSERT INTO rate_limits(id,count,reset_at) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET count=EXCLUDED.count, reset_at=EXCLUDED.reset_at',
+              [next.id, next.count, next.reset_at]
+            );
             return { count: next.count };
           }
           return undefined;
         },
         all(...p) {
-          if (s.startsWith('SELECT * FROM users ORDER BY created_at DESC')) return [...mem.users.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(u => ({ ...u }));
-          if (s.startsWith('SELECT * FROM invites ORDER BY created_at DESC')) return [...mem.invites.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(i => ({ ...i }));
-          if (s.startsWith('SELECT id,action,actor_name AS actorName')) return mem.audit.slice(0, 500).map(a => ({ ...a }));
-          if (s.includes('FROM price_alerts') && s.includes('WHERE store_id=?')) return mem.priceAlerts.filter(a => a.storeId === p[0]).slice(0, 200).map(a => ({ ...a }));
-          if (s.includes('FROM price_alerts')) return mem.priceAlerts.slice(0, 200).map(a => ({ ...a }));
+          if (s.startsWith('SELECT * FROM users ORDER BY created_at DESC')) {
+            return [...mem.users.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(u => ({ ...u }));
+          }
+          if (s.startsWith('SELECT * FROM invites ORDER BY created_at DESC')) {
+            return [...mem.invites.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(i => ({ ...i }));
+          }
+          if (s.startsWith('SELECT id,action,actor_name AS actorName')) {
+            return mem.audit.slice(0, 500).map(a => ({ ...a }));
+          }
+          if (s.includes('FROM price_alerts') && s.includes('WHERE store_id=?')) {
+            return mem.priceAlerts.filter(a => a.storeId === p[0]).slice(0, 200).map(a => ({ ...a }));
+          }
+          if (s.includes('FROM price_alerts')) {
+            return mem.priceAlerts.slice(0, 200).map(a => ({ ...a }));
+          }
           return [];
         },
         run(...p) {
           if (s.startsWith('INSERT INTO users(')) {
             const [id, email, name, role, store_id, courier_id, active, password_hash, created_at] = p;
-            mem.users.set(id, { id, email, name, role, store_id, courier_id, active: Number(active), password_hash, created_at });
-            q('INSERT INTO users(id,email,name,role,store_id,courier_id,active,password_hash,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, email, name, role, store_id, courier_id, Number(active), password_hash, created_at]);
+            const normalizedEmail = String(email ?? '').trim().toLowerCase();
+            const record = {
+              id,
+              email: normalizedEmail,
+              name,
+              role,
+              store_id,
+              courier_id,
+              active: Number(active),
+              password_hash,
+              created_at,
+            };
+            mem.users.set(id, record);
+            q(
+              `INSERT INTO users(id,email,name,role,store_id,courier_id,active,password_hash,created_at)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+               ON CONFLICT(id) DO UPDATE SET
+                 email=EXCLUDED.email, name=EXCLUDED.name, role=EXCLUDED.role,
+                 store_id=EXCLUDED.store_id, courier_id=EXCLUDED.courier_id,
+                 active=EXCLUDED.active, password_hash=EXCLUDED.password_hash`,
+              [id, normalizedEmail, name, role, store_id, courier_id, Number(active), password_hash, created_at]
+            );
             return { changes: 1 };
           }
           if (s.startsWith('UPDATE users SET active=? WHERE id=?')) {
             const [active, id] = p, u = mem.users.get(id);
-            if (u) { u.active = Number(active); q('UPDATE users SET active=$1 WHERE id=$2', [Number(active), id]); }
+            if (u) {
+              u.active = Number(active);
+              q('UPDATE users SET active=$1 WHERE id=$2', [Number(active), id]);
+            }
             return { changes: u ? 1 : 0 };
           }
           if (s.startsWith('UPDATE users SET password_hash=? WHERE id=?')) {
             const [hash, id] = p, u = mem.users.get(id);
-            if (u) { u.password_hash = hash; q('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, id]); }
+            if (u) {
+              u.password_hash = hash;
+              q('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, id]);
+            }
             return { changes: u ? 1 : 0 };
           }
           if (s.startsWith('INSERT INTO sessions(')) {
             const [id, kind, user_id, parent_id, csrf, gate_fingerprint, expires_at] = p;
             mem.sessions.set(id, { id, kind, user_id, parent_id, csrf, gate_fingerprint, expires_at: Number(expires_at) });
-            q('INSERT INTO sessions(id,kind,user_id,parent_id,csrf,gate_fingerprint,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET kind=EXCLUDED.kind,user_id=EXCLUDED.user_id,parent_id=EXCLUDED.parent_id,csrf=EXCLUDED.csrf,gate_fingerprint=EXCLUDED.gate_fingerprint,expires_at=EXCLUDED.expires_at', [id, kind, user_id, parent_id, csrf, gate_fingerprint, Number(expires_at)]);
+            q(
+              `INSERT INTO sessions(id,kind,user_id,parent_id,csrf,gate_fingerprint,expires_at)
+               VALUES($1,$2,$3,$4,$5,$6,$7)
+               ON CONFLICT(id) DO UPDATE SET
+                 kind=EXCLUDED.kind, user_id=EXCLUDED.user_id, parent_id=EXCLUDED.parent_id,
+                 csrf=EXCLUDED.csrf, gate_fingerprint=EXCLUDED.gate_fingerprint, expires_at=EXCLUDED.expires_at`,
+              [id, kind, user_id, parent_id, csrf, gate_fingerprint, Number(expires_at)]
+            );
             return { changes: 1 };
           }
           if (s.startsWith('DELETE FROM sessions WHERE user_id=?')) {
@@ -226,24 +294,37 @@ export function openDatabase() {
           }
           if (s.startsWith('INSERT INTO invites(')) {
             const [id, email, role, store_id, courier_id, token_hash, expires_at, created_at] = p;
-            mem.invites.set(id, { id, email, role, store_id, courier_id, token_hash, expires_at, used_at: null, revoked_at: null, created_at });
-            q('INSERT INTO invites(id,email,role,store_id,courier_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [id, email, role, store_id, courier_id, token_hash, expires_at, created_at]);
+            const normalizedEmail = String(email ?? '').trim().toLowerCase();
+            mem.invites.set(id, { id, email: normalizedEmail, role, store_id, courier_id, token_hash, expires_at, used_at: null, revoked_at: null, created_at });
+            q(
+              'INSERT INTO invites(id,email,role,store_id,courier_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+              [id, normalizedEmail, role, store_id, courier_id, token_hash, expires_at, created_at]
+            );
             return { changes: 1 };
           }
           if (s.startsWith('UPDATE invites SET used_at=? WHERE id=?')) {
             const inv = mem.invites.get(p[1]);
-            if (inv) { inv.used_at = p[0]; q('UPDATE invites SET used_at=$1 WHERE id=$2', [p[0], p[1]]); }
+            if (inv) {
+              inv.used_at = p[0];
+              q('UPDATE invites SET used_at=$1 WHERE id=$2', [p[0], p[1]]);
+            }
             return { changes: inv ? 1 : 0 };
           }
           if (s.startsWith('UPDATE invites SET revoked_at=? WHERE id=?')) {
             const inv = mem.invites.get(p[1]);
-            if (inv) { inv.revoked_at = p[0]; q('UPDATE invites SET revoked_at=$1 WHERE id=$2', [p[0], p[1]]); }
+            if (inv) {
+              inv.revoked_at = p[0];
+              q('UPDATE invites SET revoked_at=$1 WHERE id=$2', [p[0], p[1]]);
+            }
             return { changes: inv ? 1 : 0 };
           }
           if (s.startsWith('INSERT INTO uploads(')) {
             const [id, user_id, filename, bytes, created_at] = p;
             mem.uploads.set(filename, { id, user_id, filename, bytes: Number(bytes), created_at });
-            q('INSERT INTO uploads(id,user_id,filename,bytes,created_at) VALUES($1,$2,$3,$4,$5)', [id, user_id, filename, Number(bytes), created_at]);
+            q(
+              'INSERT INTO uploads(id,user_id,filename,bytes,created_at) VALUES($1,$2,$3,$4,$5)',
+              [id, user_id, filename, Number(bytes), created_at]
+            );
             return { changes: 1 };
           }
           return { changes: 0 };
@@ -260,24 +341,38 @@ export function openDatabase() {
   const savePreferences = (userId, value) => {
     const cloned = structuredClone(value);
     mem.preferences.set(userId, cloned);
-    q('INSERT INTO preferences(user_id,payload) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET payload=EXCLUDED.payload', [userId, JSON.stringify(cloned)]);
+    q(
+      'INSERT INTO preferences(user_id,payload) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET payload=EXCLUDED.payload',
+      [userId, JSON.stringify(cloned)]
+    );
   };
   const audit = (action, actor, entityId = null) => {
     const entry = { id: randomUUID(), action, actorName: actor?.name ?? 'النظام', entityId, createdAt: iso() };
     mem.audit.unshift(entry);
     if (mem.audit.length > 500) mem.audit.length = 500;
-    q('INSERT INTO audit(id,action,actor_name,entity_id,created_at) VALUES($1,$2,$3,$4,$5)', [entry.id, entry.action, entry.actorName, entry.entityId, entry.createdAt]);
+    q(
+      'INSERT INTO audit(id,action,actor_name,entity_id,created_at) VALUES($1,$2,$3,$4,$5)',
+      [entry.id, entry.action, entry.actorName, entry.entityId, entry.createdAt]
+    );
   };
   const addPriceAlert = ({ storeId, productId, productName, oldPrice, newPrice, actorName }) => {
-    const entry = { id: randomUUID(), storeId, productId, productName, oldPrice: Number(oldPrice), newPrice: Number(newPrice), actorName, createdAt: iso() };
+    const entry = {
+      id: randomUUID(), storeId, productId, productName,
+      oldPrice: Number(oldPrice), newPrice: Number(newPrice), actorName, createdAt: iso(),
+    };
     mem.priceAlerts.unshift(entry);
     if (mem.priceAlerts.length > 200) mem.priceAlerts.length = 200;
-    q('INSERT INTO price_alerts(id,store_id,product_id,product_name,old_price,new_price,actor_name,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [entry.id, entry.storeId, entry.productId, entry.productName, entry.oldPrice, entry.newPrice, entry.actorName, entry.createdAt]);
+    q(
+      'INSERT INTO price_alerts(id,store_id,product_id,product_name,old_price,new_price,actor_name,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+      [entry.id, entry.storeId, entry.productId, entry.productName, entry.oldPrice, entry.newPrice, entry.actorName, entry.createdAt]
+    );
   };
   const listPriceAlerts = currentUser => {
     if (!currentUser) return [];
     if (currentUser.role === 'owner') return mem.priceAlerts.slice(0, 200).map(a => ({ ...a }));
-    if (currentUser.role === 'merchant' && currentUser.storeId) return mem.priceAlerts.filter(a => a.storeId === currentUser.storeId).slice(0, 200).map(a => ({ ...a }));
+    if (currentUser.role === 'merchant' && currentUser.storeId) {
+      return mem.priceAlerts.filter(a => a.storeId === currentUser.storeId).slice(0, 200).map(a => ({ ...a }));
+    }
     return [];
   };
 
